@@ -25,6 +25,7 @@ const props = defineProps<{
   mode: PlaybackMode
   itemKey: string
   itemType: string
+  title?: string
   playbackNote: string
   embeddedBrowser: boolean
   externalBrowserUrl: string
@@ -32,6 +33,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   log: [entry: Omit<PlexLogEntry, 'id' | 'timestamp'>]
+  dragStart: [event: PointerEvent]
+  mediaSize: [size: { width: number; height: number }]
 }>()
 
 const videoElement = ref<HTMLVideoElement | null>(null)
@@ -215,6 +218,13 @@ function onLoadedMetadata() {
   isVideoReady.value = true
   syncPictureInPictureState()
   restorePlaybackPosition()
+
+  if (videoElement.value?.videoWidth && videoElement.value.videoHeight) {
+    emit('mediaSize', {
+      width: videoElement.value.videoWidth,
+      height: videoElement.value.videoHeight,
+    })
+  }
 }
 
 async function togglePictureInPicture() {
@@ -403,12 +413,6 @@ function getMediaSupportSnapshot() {
   </p>
   <p v-if="videoError" class="error playback-error">{{ videoError }}</p>
   <div v-if="shouldShowPlayer" class="player-shell">
-    <div v-if="canUsePictureInPicture" class="player-actions">
-      <Button type="button" :disabled="!isVideoReady" @click="togglePictureInPicture">
-        {{ isPictureInPicture ? 'Exit PiP' : 'PiP' }}
-      </Button>
-    </div>
-
     <video
       ref="videoElement"
       class="player"
@@ -423,6 +427,112 @@ function getMediaSupportSnapshot() {
       @timeupdate="savePlaybackSnapshot"
       @webkitpresentationmodechanged="syncPictureInPictureState"
     />
+
+    <div class="player-bar">
+      <h2 v-if="title" class="player-title" @pointerdown="emit('dragStart', $event)">
+        {{ title }}
+      </h2>
+
+      <div class="player-actions">
+        <slot name="actions" />
+
+        <Button
+          v-if="canUsePictureInPicture"
+          type="button"
+          :disabled="!isVideoReady"
+          @click="togglePictureInPicture"
+        >
+          {{ isPictureInPicture ? 'Exit PiP' : 'PiP' }}
+        </Button>
+      </div>
+    </div>
   </div>
   <p v-else class="hint">No playable media part was returned for this item.</p>
 </template>
+
+<style scoped>
+.playback-note,
+.playback-error,
+.player-shell,
+.hint {
+  grid-column: 1 / -1;
+}
+
+.playback-note {
+  border: 1px solid var(--color-border);
+  padding: var(--space-m);
+}
+
+.playback-error {
+  margin-bottom: var(--space-l);
+}
+
+.error {
+  border: 1px solid var(--color-danger-border);
+  padding: var(--space-m);
+  color: var(--color-danger-text);
+}
+
+.hint {
+  color: var(--color-muted);
+}
+
+.player-shell {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--color-black);
+}
+
+.player-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  min-width: 0;
+  padding: var(--space-s);
+  background: var(--color-surface);
+}
+
+.player-title {
+  overflow: hidden;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-bottom: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+
+.player-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  gap: var(--space-xs);
+  justify-content: flex-end;
+}
+
+.player-actions :deep(.button) {
+  padding: var(--space-2xs) var(--space-s);
+  font-size: var(--font-size-2xs);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.player {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: 70svh;
+  object-fit: contain;
+  background: var(--color-black);
+}
+</style>
