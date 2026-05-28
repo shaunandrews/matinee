@@ -1,0 +1,13 @@
+:root {
+  --color-background: #fff;
+  --color-surface: #fff;
+  --color-text: #111;
+  --color-muted: #666;
+  --color-soft-text: #555;
+  --color-border: #ddd;
+  --color-border-subtle: #eee;
+  --color-selected: #eee;
+  --color-danger-text: #900;
+  --color-danger-border: #c33;
+  --color-black: #000;
+}

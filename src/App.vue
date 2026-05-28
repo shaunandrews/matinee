@@ -19,10 +19,12 @@ import {
   type PlexServerInfo,
   type PlexTranscodeDecision,
 } from './plex'
+import Button from './components/Button.vue'
 import PlexPlayer from './components/PlexPlayer.vue'
 
 const STORAGE_KEY = 'matinee.plexConnection'
 const UI_STORAGE_KEY = 'matinee.uiState'
+const NOW_PLAYING_STORAGE_KEY = 'matinee.nowPlaying'
 
 type SeasonGroup = {
   season: PlexMediaItem
@@ -37,9 +39,10 @@ const selectedLibraryKey = ref('')
 const mediaItems = ref<PlexMediaItem[]>([])
 const selectedItem = ref<PlexMediaItem | null>(null)
 const selectedShowSeasons = ref<SeasonGroup[]>([])
+const nowPlayingItem = ref<PlexMediaItem | null>(null)
 const discoveredServers = ref<DiscoveredPlexServer[]>([])
 const query = ref('')
-const playbackSessionId = ref(crypto.randomUUID())
+const nowPlayingSessionId = ref<string>(crypto.randomUUID())
 const isConnecting = ref(false)
 const isDiscovering = ref(false)
 const isLoadingLibrary = ref(false)
@@ -65,7 +68,14 @@ function addLog(entry: Omit<PlexLogEntry, 'id' | 'timestamp'>) {
             type: selectedItem.value.type,
           }
         : null,
-      playbackMode: activePlaybackMode.value,
+      nowPlayingItem: nowPlayingItem.value
+        ? {
+            ratingKey: nowPlayingItem.value.ratingKey,
+            title: nowPlayingItem.value.title,
+            type: nowPlayingItem.value.type,
+          }
+        : null,
+      playbackMode: nowPlayingPlaybackMode.value,
       userAgent: navigator.userAgent,
       mediaSourceSupport: getMediaSupportSnapshot(),
     }),
@@ -96,53 +106,37 @@ const filteredItems = computed(() => {
   })
 })
 const playableSource = computed(() => {
-  const key = selectedPart.value?.key
+  const key = nowPlayingPart.value?.key
 
   return key ? makePlexResourceUrl(connection.value, key) : ''
 })
 const transcodeSource = computed(() =>
-  selectedItem.value
-    ? makePlexHlsTranscodeUrl(connection.value, selectedItem.value, playbackSessionId.value)
+  nowPlayingItem.value
+    ? makePlexHlsTranscodeUrl(connection.value, nowPlayingItem.value, nowPlayingSessionId.value)
     : '',
 )
 const selectedMedia = computed(() => selectedItem.value?.media[0])
 const selectedPart = computed(() => selectedMedia.value?.parts[0])
 const selectedThumb = computed(() => makePlexResourceUrl(connection.value, selectedItem.value?.thumb))
-const playbackNote = computed(() => {
-  const item = selectedItem.value
-  const media = selectedMedia.value
-
-  if (!item || !media || item.type === 'show' || item.type === 'season') {
-    return ''
-  }
-
-  const warnings = []
-  const container = media.container || selectedPart.value?.container
-  const videoCodec = media.videoCodec
-  const audioCodec = media.audioCodec
-
-  if (container && !['mp4', 'm4v', 'mov'].includes(container.toLowerCase())) {
-    warnings.push(`${container.toUpperCase()} containers often do not direct-play in browsers`)
-  }
-
-  if (videoCodec && !['h264', 'avc1'].includes(videoCodec.toLowerCase())) {
-    warnings.push(`${videoCodec.toUpperCase()} video may require Plex transcoding`)
-  }
-
-  if (audioCodec && !['aac', 'mp3'].includes(audioCodec.toLowerCase())) {
-    warnings.push(`${audioCodec.toUpperCase()} audio may not play in this browser`)
-  }
-
-  return warnings.join('. ')
-})
-const shouldPreferTranscode = computed(() =>
+const nowPlayingMedia = computed(() => nowPlayingItem.value?.media[0])
+const nowPlayingPart = computed(() => nowPlayingMedia.value?.parts[0])
+const nowPlayingPlaybackNote = computed(() => getPlaybackNote(nowPlayingItem.value))
+const selectedIsPlayable = computed(() =>
   Boolean(selectedItem.value && !['show', 'season'].includes(selectedItem.value.type)),
 )
-const activePlaybackMode = computed<'direct' | 'transcode'>(() =>
-  shouldPreferTranscode.value ? 'transcode' : 'direct',
+const isSelectedNowPlaying = computed(
+  () => Boolean(selectedItem.value && selectedItem.value.ratingKey === nowPlayingItem.value?.ratingKey),
+)
+const selectedPlaybackMode = computed<'direct' | 'transcode'>(() =>
+  selectedIsPlayable.value ? 'transcode' : 'direct',
+)
+const nowPlayingPlaybackMode = computed<'direct' | 'transcode'>(() =>
+  nowPlayingItem.value && !['show', 'season'].includes(nowPlayingItem.value.type)
+    ? 'transcode'
+    : 'direct',
 )
 const activePlayerSource = computed(() =>
-  activePlaybackMode.value === 'transcode' ? transcodeSource.value : playableSource.value,
+  nowPlayingPlaybackMode.value === 'transcode' ? transcodeSource.value : playableSource.value,
 )
 const isEmbeddedElectronBrowser = computed(() => /Electron\/|Code\//.test(navigator.userAgent))
 const externalBrowserUrl = computed(() => {
@@ -165,6 +159,7 @@ onMounted(() => {
     const parsed = JSON.parse(saved) as PlexConnection
     serverUrl.value = parsed.serverUrl || serverUrl.value
     token.value = parsed.token || ''
+    restoreNowPlayingState()
     void connect(savedUiState.selectedLibraryKey)
   } catch {
     localStorage.removeItem(STORAGE_KEY)
@@ -183,9 +178,9 @@ watch(selectedLibraryKey, async (key) => {
 })
 
 watch(
-  [selectedItem, activePlaybackMode],
+  [nowPlayingItem, nowPlayingPlaybackMode],
   async () => {
-    if (activePlaybackMode.value === 'transcode') {
+    if (nowPlayingPlaybackMode.value === 'transcode') {
       await loadPlaybackDecision()
     }
   },
@@ -277,8 +272,6 @@ async function loadLibrary(sectionKey: string) {
 async function selectItem(item: PlexMediaItem) {
   selectedItem.value = item
   selectedShowSeasons.value = []
-  playbackDecision.value = null
-  playbackSessionId.value = crypto.randomUUID()
   saveUiState({
     selectedLibraryKey: selectedLibraryKey.value,
     selectedRatingKey: item.ratingKey,
@@ -287,6 +280,29 @@ async function selectItem(item: PlexMediaItem) {
   if (item.type === 'show') {
     await loadShow(item)
   }
+}
+
+function playSelectedItem() {
+  if (selectedItem.value) {
+    playItem(selectedItem.value)
+  }
+}
+
+function playItem(item: PlexMediaItem) {
+  if (item.type === 'show' || item.type === 'season') {
+    return
+  }
+
+  nowPlayingItem.value = item
+  nowPlayingSessionId.value = crypto.randomUUID()
+  playbackDecision.value = null
+  saveNowPlayingState()
+}
+
+function stopPlayback() {
+  nowPlayingItem.value = null
+  playbackDecision.value = null
+  sessionStorage.removeItem(NOW_PLAYING_STORAGE_KEY)
 }
 
 async function loadShow(show: PlexMediaItem) {
@@ -318,15 +334,15 @@ async function loadShow(show: PlexMediaItem) {
 }
 
 async function loadPlaybackDecision() {
-  const item = selectedItem.value
+  const item = nowPlayingItem.value
 
-  if (!item || item.type === 'show') {
+  if (!item || item.type === 'show' || !connection.value.serverUrl) {
     playbackDecision.value = null
     return
   }
 
   try {
-    const decision = await fetchTranscodeDecision(connection.value, item, playbackSessionId.value)
+    const decision = await fetchTranscodeDecision(connection.value, item, nowPlayingSessionId.value)
     playbackDecision.value = decision
     addLog({
       level: 'info',
@@ -369,6 +385,67 @@ function getMediaSupportSnapshot() {
     aac: supports('audio/mp4; codecs="mp4a.40.2"'),
     heAac: supports('audio/mp4; codecs="mp4a.40.5"'),
   }
+}
+
+function getPlaybackNote(item: PlexMediaItem | null) {
+  const media = item?.media[0]
+  const part = media?.parts[0]
+
+  if (!item || !media || item.type === 'show' || item.type === 'season') {
+    return ''
+  }
+
+  const warnings = []
+  const container = media.container || part?.container
+  const videoCodec = media.videoCodec
+  const audioCodec = media.audioCodec
+
+  if (container && !['mp4', 'm4v', 'mov'].includes(container.toLowerCase())) {
+    warnings.push(`${container.toUpperCase()} containers often do not direct-play in browsers`)
+  }
+
+  if (videoCodec && !['h264', 'avc1'].includes(videoCodec.toLowerCase())) {
+    warnings.push(`${videoCodec.toUpperCase()} video may require Plex transcoding`)
+  }
+
+  if (audioCodec && !['aac', 'mp3'].includes(audioCodec.toLowerCase())) {
+    warnings.push(`${audioCodec.toUpperCase()} audio may not play in this browser`)
+  }
+
+  return warnings.join('. ')
+}
+
+function restoreNowPlayingState() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(NOW_PLAYING_STORAGE_KEY) || 'null') as
+      | {
+          item?: PlexMediaItem
+          sessionId?: string
+        }
+      | null
+
+    if (saved?.item?.ratingKey) {
+      nowPlayingItem.value = saved.item
+      nowPlayingSessionId.value = saved.sessionId || crypto.randomUUID()
+    }
+  } catch {
+    sessionStorage.removeItem(NOW_PLAYING_STORAGE_KEY)
+  }
+}
+
+function saveNowPlayingState() {
+  if (!nowPlayingItem.value) {
+    sessionStorage.removeItem(NOW_PLAYING_STORAGE_KEY)
+    return
+  }
+
+  sessionStorage.setItem(
+    NOW_PLAYING_STORAGE_KEY,
+    JSON.stringify({
+      item: nowPlayingItem.value,
+      sessionId: nowPlayingSessionId.value,
+    }),
+  )
 }
 
 function readUiState() {
@@ -428,7 +505,7 @@ function friendlyError(err: unknown) {
       <p v-else>No Plex servers found yet.</p>
 
       <div v-if="discoveredServers.length" class="discovered">
-        <button
+        <Button
           v-for="server in discoveredServers"
           :key="`${server.host}:${server.port}`"
           type="button"
@@ -436,38 +513,33 @@ function friendlyError(err: unknown) {
         >
           <strong>{{ server.name }}</strong>
           <small>{{ server.serverUrl }}</small>
-        </button>
+        </Button>
       </div>
 
-      <button type="button" :disabled="isDiscovering || isConnecting" @click="scanNetwork">
+      <Button type="button" :disabled="isDiscovering || isConnecting" @click="scanNetwork">
         {{ isDiscovering ? 'Scanning...' : 'Scan again' }}
-      </button>
+      </Button>
 
       <p v-if="error" class="error">{{ error }}</p>
     </section>
   </main>
 
-  <main v-else class="shell">
-    <section class="sidebar" aria-label="Plex libraries">
-      <div>
-        <p class="eyebrow">Matinee</p>
-        <h1>{{ serverInfo?.friendlyName }}</h1>
-        <p class="meta">Plex Media Server {{ serverInfo?.version }}</p>
-      </div>
-
-      <nav class="libraries" aria-label="Libraries">
-        <button
+  <main v-else class="shell" :class="{ 'has-player': nowPlayingItem }">
+    <header class="topbar">
+      <nav class="libraries" aria-label="Libraries" role="tablist">
+        <Button
           v-for="library in libraries"
           :key="library.key"
           :class="{ active: library.key === selectedLibraryKey }"
+          :aria-selected="library.key === selectedLibraryKey"
+          role="tab"
           type="button"
           @click="selectedLibraryKey = library.key"
         >
           <span>{{ library.title }}</span>
-          <small>{{ library.type }}</small>
-        </button>
+        </Button>
       </nav>
-    </section>
+    </header>
 
     <section class="content" aria-label="Library contents">
       <header class="toolbar">
@@ -485,11 +557,33 @@ function friendlyError(err: unknown) {
         />
       </header>
 
+      <section v-if="nowPlayingItem" class="now-playing" aria-label="Now playing">
+        <header class="now-playing-header">
+          <div>
+            <p class="eyebrow">Now playing</p>
+            <h2>{{ nowPlayingItem.title }}</h2>
+          </div>
+
+          <Button type="button" @click="stopPlayback">Stop</Button>
+        </header>
+
+        <PlexPlayer
+          :source="activePlayerSource"
+          :mode="nowPlayingPlaybackMode"
+          :item-key="nowPlayingItem.ratingKey"
+          :item-type="nowPlayingItem.type"
+          :playback-note="nowPlayingPlaybackNote"
+          :embedded-browser="isEmbeddedElectronBrowser"
+          :external-browser-url="externalBrowserUrl"
+          @log="addLog"
+        />
+      </section>
+
       <div class="library-layout">
         <div class="media-list" :aria-busy="isLoadingLibrary">
           <div v-if="isLoadingLibrary" class="loading">Loading library...</div>
 
-          <button
+          <Button
             v-for="item in filteredItems"
             v-else
             :key="item.ratingKey"
@@ -512,7 +606,7 @@ function friendlyError(err: unknown) {
                 {{ [item.year, item.type === 'show' ? 'show' : formatDuration(item.duration)].filter(Boolean).join(' / ') }}
               </small>
             </span>
-          </button>
+          </Button>
 
           <div v-if="!isLoadingLibrary && !filteredItems.length" class="loading">
             No items match this search.
@@ -528,10 +622,17 @@ function friendlyError(err: unknown) {
             <p class="eyebrow">{{ selectedItem.type }}</p>
             <h2>{{ selectedItem.title }}</h2>
             <p class="meta">{{ [selectedItem.year, formatDuration(selectedItem.duration)].filter(Boolean).join(' / ') }}</p>
+
+            <div v-if="selectedIsPlayable" class="details-actions">
+              <Button type="button" :disabled="isSelectedNowPlaying" @click="playSelectedItem">
+                {{ isSelectedNowPlaying ? 'Playing' : 'Play' }}
+              </Button>
+            </div>
+
             <p v-if="selectedItem.summary" class="summary">{{ selectedItem.summary }}</p>
 
             <div v-if="selectedMedia" class="codec-strip">
-              <span v-if="selectedItem.type !== 'show'">AUTO {{ activePlaybackMode.toUpperCase() }}</span>
+              <span v-if="selectedItem.type !== 'show'">AUTO {{ selectedPlaybackMode.toUpperCase() }}</span>
               <span v-if="selectedMedia.container">{{ selectedMedia.container.toUpperCase() }}</span>
               <span v-if="selectedMedia.videoCodec">{{ selectedMedia.videoCodec.toUpperCase() }}</span>
               <span v-if="selectedMedia.audioCodec">{{ selectedMedia.audioCodec.toUpperCase() }}</span>
@@ -544,7 +645,7 @@ function friendlyError(err: unknown) {
 
             <div v-for="group in selectedShowSeasons" v-else :key="group.season.ratingKey" class="season-group">
               <h3>{{ group.season.title }}</h3>
-              <button
+              <Button
                 v-for="episode in group.episodes"
                 :key="episode.ratingKey"
                 type="button"
@@ -552,22 +653,9 @@ function friendlyError(err: unknown) {
               >
                 <span>{{ episode.index ? `${episode.index}. ` : '' }}{{ episode.title }}</span>
                 <small>{{ formatDuration(episode.duration) }}</small>
-              </button>
+              </Button>
             </div>
           </section>
-
-          <template v-else>
-            <PlexPlayer
-              :source="activePlayerSource"
-              :mode="activePlaybackMode"
-              :item-key="selectedItem.ratingKey"
-              :item-type="selectedItem.type"
-              :playback-note="playbackNote"
-              :embedded-browser="isEmbeddedElectronBrowser"
-              :external-browser-url="externalBrowserUrl"
-              @log="addLog"
-            />
-          </template>
         </article>
       </div>
     </section>

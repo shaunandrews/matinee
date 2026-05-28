@@ -2,8 +2,21 @@
 import Hls from 'hls.js'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { PlexLogEntry } from '../plex'
+import Button from './Button.vue'
 
 type PlaybackMode = 'direct' | 'transcode'
+type WebkitPresentationMode = 'inline' | 'fullscreen' | 'picture-in-picture'
+type PictureInPictureDocument = Document & {
+  pictureInPictureEnabled?: boolean
+  pictureInPictureElement?: Element | null
+  exitPictureInPicture?: () => Promise<void>
+}
+type PictureInPictureVideo = HTMLVideoElement & {
+  requestPictureInPicture?: () => Promise<unknown>
+  webkitPresentationMode?: WebkitPresentationMode
+  webkitSetPresentationMode?: (mode: WebkitPresentationMode) => void
+  webkitSupportsPresentationMode?: (mode: WebkitPresentationMode) => boolean
+}
 
 const PLAYER_STATE_KEY = 'matinee.playerState'
 
@@ -23,6 +36,9 @@ const emit = defineEmits<{
 
 const videoElement = ref<HTMLVideoElement | null>(null)
 const videoError = ref('')
+const isVideoReady = ref(false)
+const canUsePictureInPicture = ref(false)
+const isPictureInPicture = ref(false)
 const shouldShowPlayer = computed(() => Boolean(props.source && props.itemType !== 'show'))
 
 let hls: Hls | null = null
@@ -58,6 +74,8 @@ async function attachPlayer() {
     savePlaybackSnapshot()
     destroyPlayer()
     attachedKey = ''
+    isVideoReady.value = false
+    syncPictureInPictureState()
     return
   }
 
@@ -73,7 +91,9 @@ async function attachPlayer() {
   destroyPlayer()
   attachedKey = nextKey
   videoError.value = ''
+  isVideoReady.value = false
   restoredKey = ''
+  syncPictureInPictureState()
 
   if (props.mode === 'transcode') {
     if (video.canPlayType('application/vnd.apple.mpegurl')) {
@@ -191,6 +211,91 @@ function onVideoError(event: Event) {
   })
 }
 
+function onLoadedMetadata() {
+  isVideoReady.value = true
+  syncPictureInPictureState()
+  restorePlaybackPosition()
+}
+
+async function togglePictureInPicture() {
+  const video = videoElement.value as PictureInPictureVideo | null
+
+  if (!video) {
+    return
+  }
+
+  try {
+    if (isCurrentVideoInPictureInPicture()) {
+      await exitPictureInPicture(video)
+    } else if (canUseStandardPictureInPicture(video)) {
+      await video.requestPictureInPicture?.()
+    } else if (canUseWebkitPictureInPicture(video)) {
+      video.webkitSetPresentationMode?.('picture-in-picture')
+    }
+
+    syncPictureInPictureState()
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'Unknown Picture in Picture error.'
+
+    videoError.value = 'Picture in Picture is not available for this video yet.'
+    emit('log', {
+      level: 'error',
+      message: 'Picture in Picture failed',
+      detail,
+    })
+  }
+}
+
+async function exitPictureInPicture(video = videoElement.value as PictureInPictureVideo | null) {
+  if (!video) {
+    return
+  }
+
+  const pipDocument = document as PictureInPictureDocument
+
+  if (pipDocument.pictureInPictureElement === video && pipDocument.exitPictureInPicture) {
+    await pipDocument.exitPictureInPicture()
+    return
+  }
+
+  if (video.webkitPresentationMode === 'picture-in-picture') {
+    video.webkitSetPresentationMode?.('inline')
+  }
+}
+
+function syncPictureInPictureState() {
+  const video = videoElement.value as PictureInPictureVideo | null
+
+  canUsePictureInPicture.value = Boolean(
+    video && (canUseStandardPictureInPicture(video) || canUseWebkitPictureInPicture(video)),
+  )
+  isPictureInPicture.value = isCurrentVideoInPictureInPicture()
+}
+
+function isCurrentVideoInPictureInPicture() {
+  const video = videoElement.value as PictureInPictureVideo | null
+  const pipDocument = document as PictureInPictureDocument
+
+  return Boolean(
+    video &&
+      (pipDocument.pictureInPictureElement === video ||
+        video.webkitPresentationMode === 'picture-in-picture'),
+  )
+}
+
+function canUseStandardPictureInPicture(video: PictureInPictureVideo) {
+  const pipDocument = document as PictureInPictureDocument
+
+  return Boolean(pipDocument.pictureInPictureEnabled && video.requestPictureInPicture)
+}
+
+function canUseWebkitPictureInPicture(video: PictureInPictureVideo) {
+  return Boolean(
+    video.webkitSupportsPresentationMode?.('picture-in-picture') &&
+      video.webkitSetPresentationMode,
+  )
+}
+
 function destroyPlayer() {
   if (hls) {
     hls.destroy()
@@ -199,10 +304,14 @@ function destroyPlayer() {
 
   const video = videoElement.value
   if (video) {
+    void exitPictureInPicture(video)
     video.pause()
     video.removeAttribute('src')
     video.load()
   }
+
+  isVideoReady.value = false
+  syncPictureInPictureState()
 }
 
 function savePlaybackSnapshot() {
@@ -293,17 +402,27 @@ function getMediaSupportSnapshot() {
     Auto selected {{ mode }} playback. {{ playbackNote }}.
   </p>
   <p v-if="videoError" class="error playback-error">{{ videoError }}</p>
-  <video
-    v-if="shouldShowPlayer"
-    ref="videoElement"
-    class="player"
-    controls
-    playsinline
-    preload="metadata"
-    @error="onVideoError"
-    @loadedmetadata="restorePlaybackPosition"
-    @pause="savePlaybackSnapshot"
-    @timeupdate="savePlaybackSnapshot"
-  />
+  <div v-if="shouldShowPlayer" class="player-shell">
+    <div v-if="canUsePictureInPicture" class="player-actions">
+      <Button type="button" :disabled="!isVideoReady" @click="togglePictureInPicture">
+        {{ isPictureInPicture ? 'Exit PiP' : 'PiP' }}
+      </Button>
+    </div>
+
+    <video
+      ref="videoElement"
+      class="player"
+      controls
+      playsinline
+      preload="metadata"
+      @enterpictureinpicture="syncPictureInPictureState"
+      @error="onVideoError"
+      @leavepictureinpicture="syncPictureInPictureState"
+      @loadedmetadata="onLoadedMetadata"
+      @pause="savePlaybackSnapshot"
+      @timeupdate="savePlaybackSnapshot"
+      @webkitpresentationmodechanged="syncPictureInPictureState"
+    />
+  </div>
   <p v-else class="hint">No playable media part was returned for this item.</p>
 </template>
