@@ -1,0 +1,697 @@
+.block {
+  display: block;
+}
+
+.grid {
+  display: grid;
+}
+
+.inline-flex {
+  display: inline-flex;
+}
+
+.hstack {
+  display: flex;
+  flex-direction: row;
+}
+
+.vstack {
+  display: flex;
+  flex-direction: column;
+}
+
+.flex-wrap {
+  flex-wrap: wrap;
+}
+
+.flex-nowrap {
+  flex-wrap: nowrap;
+}
+
+.flex-1 {
+  flex: 1 1 auto;
+}
+
+.flex-none {
+  flex: 0 0 auto;
+}
+
+.self-start {
+  align-self: flex-start;
+}
+
+.items-start {
+  align-items: flex-start;
+}
+
+.items-center {
+  align-items: center;
+}
+
+.items-end {
+  align-items: flex-end;
+}
+
+.items-stretch {
+  align-items: stretch;
+}
+
+.justify-start {
+  justify-content: flex-start;
+}
+
+.justify-center {
+  justify-content: center;
+}
+
+.justify-end {
+  justify-content: flex-end;
+}
+
+.justify-between {
+  justify-content: space-between;
+}
+
+.justify-around {
+  justify-content: space-around;
+}
+
+.justify-evenly {
+  justify-content: space-evenly;
+}
+
+.place-items-center {
+  place-items: center;
+}
+
+.place-items-start-center {
+  place-items: start center;
+}
+
+.justify-items-center {
+  justify-items: center;
+}
+
+.w-full {
+  width: 100%;
+}
+
+.h-full {
+  height: 100%;
+}
+
+.min-w-0 {
+  min-width: 0;
+}
+
+.min-h-0 {
+  min-height: 0;
+}
+
+.overflow-hidden {
+  overflow: hidden;
+}
+
+.overflow-auto {
+  overflow: auto;
+}
+
+.overflow-x-auto {
+  overflow-x: auto;
+}
+
+.text-left {
+  text-align: left;
+}
+
+.text-center {
+  text-align: center;
+}
+
+.whitespace-nowrap {
+  white-space: nowrap;
+}
+
+.rounded-0 {
+  border-radius: var(--radius-0);
+}
+
+.rounded-s {
+  border-radius: var(--radius-s);
+}
+
+.rounded-m {
+  border-radius: var(--radius-m);
+}
+
+.rounded-l {
+  border-radius: var(--radius-l);
+}
+
+.rounded-full {
+  border-radius: var(--radius-full);
+}
+
+.rounded-inherit {
+  border-radius: inherit;
+}
+
+.gap-0 {
+  gap: 0;
+}
+
+.gap-2xs {
+  gap: var(--space-2xs);
+}
+
+.gap-xs {
+  gap: var(--space-xs);
+}
+
+.gap-s {
+  gap: var(--space-s);
+}
+
+.gap-m {
+  gap: var(--space-m);
+}
+
+.gap-l {
+  gap: var(--space-l);
+}
+
+.gap-xl {
+  gap: var(--space-xl);
+}
+
+.gap-2xl {
+  gap: var(--space-2xl);
+}
+
+.gap-3xl {
+  gap: var(--space-3xl);
+}
+
+.p-0 {
+  padding: 0;
+}
+
+.p-2xs {
+  padding: var(--space-2xs);
+}
+
+.p-xs {
+  padding: var(--space-xs);
+}
+
+.p-s {
+  padding: var(--space-s);
+}
+
+.p-m {
+  padding: var(--space-m);
+}
+
+.p-l {
+  padding: var(--space-l);
+}
+
+.p-xl {
+  padding: var(--space-xl);
+}
+
+.p-2xl {
+  padding: var(--space-2xl);
+}
+
+.p-3xl {
+  padding: var(--space-3xl);
+}
+
+.px-0 {
+  padding-inline: 0;
+}
+
+.px-2xs {
+  padding-inline: var(--space-2xs);
+}
+
+.px-xs {
+  padding-inline: var(--space-xs);
+}
+
+.px-s {
+  padding-inline: var(--space-s);
+}
+
+.px-m {
+  padding-inline: var(--space-m);
+}
+
+.px-l {
+  padding-inline: var(--space-l);
+}
+
+.px-xl {
+  padding-inline: var(--space-xl);
+}
+
+.px-2xl {
+  padding-inline: var(--space-2xl);
+}
+
+.px-3xl {
+  padding-inline: var(--space-3xl);
+}
+
+.py-0 {
+  padding-block: 0;
+}
+
+.py-2xs {
+  padding-block: var(--space-2xs);
+}
+
+.py-xs {
+  padding-block: var(--space-xs);
+}
+
+.py-s {
+  padding-block: var(--space-s);
+}
+
+.py-m {
+  padding-block: var(--space-m);
+}
+
+.py-l {
+  padding-block: var(--space-l);
+}
+
+.py-xl {
+  padding-block: var(--space-xl);
+}
+
+.py-2xl {
+  padding-block: var(--space-2xl);
+}
+
+.py-3xl {
+  padding-block: var(--space-3xl);
+}
+
+.pt-0 {
+  padding-top: 0;
+}
+
+.pt-2xs {
+  padding-top: var(--space-2xs);
+}
+
+.pt-xs {
+  padding-top: var(--space-xs);
+}
+
+.pt-s {
+  padding-top: var(--space-s);
+}
+
+.pt-m {
+  padding-top: var(--space-m);
+}
+
+.pt-l {
+  padding-top: var(--space-l);
+}
+
+.pt-xl {
+  padding-top: var(--space-xl);
+}
+
+.pt-2xl {
+  padding-top: var(--space-2xl);
+}
+
+.pt-3xl {
+  padding-top: var(--space-3xl);
+}
+
+.pb-0 {
+  padding-bottom: 0;
+}
+
+.pb-2xs {
+  padding-bottom: var(--space-2xs);
+}
+
+.pb-xs {
+  padding-bottom: var(--space-xs);
+}
+
+.pb-s {
+  padding-bottom: var(--space-s);
+}
+
+.pb-m {
+  padding-bottom: var(--space-m);
+}
+
+.pb-l {
+  padding-bottom: var(--space-l);
+}
+
+.pb-xl {
+  padding-bottom: var(--space-xl);
+}
+
+.pb-2xl {
+  padding-bottom: var(--space-2xl);
+}
+
+.pb-3xl {
+  padding-bottom: var(--space-3xl);
+}
+
+.pl-0 {
+  padding-left: 0;
+}
+
+.pl-2xs {
+  padding-left: var(--space-2xs);
+}
+
+.pl-xs {
+  padding-left: var(--space-xs);
+}
+
+.pl-s {
+  padding-left: var(--space-s);
+}
+
+.pl-m {
+  padding-left: var(--space-m);
+}
+
+.pl-l {
+  padding-left: var(--space-l);
+}
+
+.pl-xl {
+  padding-left: var(--space-xl);
+}
+
+.pl-2xl {
+  padding-left: var(--space-2xl);
+}
+
+.pl-3xl {
+  padding-left: var(--space-3xl);
+}
+
+.pr-0 {
+  padding-right: 0;
+}
+
+.pr-2xs {
+  padding-right: var(--space-2xs);
+}
+
+.pr-xs {
+  padding-right: var(--space-xs);
+}
+
+.pr-s {
+  padding-right: var(--space-s);
+}
+
+.pr-m {
+  padding-right: var(--space-m);
+}
+
+.pr-l {
+  padding-right: var(--space-l);
+}
+
+.pr-xl {
+  padding-right: var(--space-xl);
+}
+
+.pr-2xl {
+  padding-right: var(--space-2xl);
+}
+
+.pr-3xl {
+  padding-right: var(--space-3xl);
+}
+
+.m-0 {
+  margin: 0;
+}
+
+.m-2xs {
+  margin: var(--space-2xs);
+}
+
+.m-xs {
+  margin: var(--space-xs);
+}
+
+.m-s {
+  margin: var(--space-s);
+}
+
+.m-m {
+  margin: var(--space-m);
+}
+
+.m-l {
+  margin: var(--space-l);
+}
+
+.m-xl {
+  margin: var(--space-xl);
+}
+
+.m-2xl {
+  margin: var(--space-2xl);
+}
+
+.m-3xl {
+  margin: var(--space-3xl);
+}
+
+.mx-0 {
+  margin-inline: 0;
+}
+
+.mx-2xs {
+  margin-inline: var(--space-2xs);
+}
+
+.mx-xs {
+  margin-inline: var(--space-xs);
+}
+
+.mx-s {
+  margin-inline: var(--space-s);
+}
+
+.mx-m {
+  margin-inline: var(--space-m);
+}
+
+.mx-l {
+  margin-inline: var(--space-l);
+}
+
+.mx-xl {
+  margin-inline: var(--space-xl);
+}
+
+.mx-2xl {
+  margin-inline: var(--space-2xl);
+}
+
+.mx-3xl {
+  margin-inline: var(--space-3xl);
+}
+
+.my-0 {
+  margin-block: 0;
+}
+
+.my-2xs {
+  margin-block: var(--space-2xs);
+}
+
+.my-xs {
+  margin-block: var(--space-xs);
+}
+
+.my-s {
+  margin-block: var(--space-s);
+}
+
+.my-m {
+  margin-block: var(--space-m);
+}
+
+.my-l {
+  margin-block: var(--space-l);
+}
+
+.my-xl {
+  margin-block: var(--space-xl);
+}
+
+.my-2xl {
+  margin-block: var(--space-2xl);
+}
+
+.my-3xl {
+  margin-block: var(--space-3xl);
+}
+
+.mt-0 {
+  margin-top: 0;
+}
+
+.mt-2xs {
+  margin-top: var(--space-2xs);
+}
+
+.mt-xs {
+  margin-top: var(--space-xs);
+}
+
+.mt-s {
+  margin-top: var(--space-s);
+}
+
+.mt-m {
+  margin-top: var(--space-m);
+}
+
+.mt-l {
+  margin-top: var(--space-l);
+}
+
+.mt-xl {
+  margin-top: var(--space-xl);
+}
+
+.mt-2xl {
+  margin-top: var(--space-2xl);
+}
+
+.mt-3xl {
+  margin-top: var(--space-3xl);
+}
+
+.mb-0 {
+  margin-bottom: 0;
+}
+
+.mb-2xs {
+  margin-bottom: var(--space-2xs);
+}
+
+.mb-xs {
+  margin-bottom: var(--space-xs);
+}
+
+.mb-s {
+  margin-bottom: var(--space-s);
+}
+
+.mb-m {
+  margin-bottom: var(--space-m);
+}
+
+.mb-l {
+  margin-bottom: var(--space-l);
+}
+
+.mb-xl {
+  margin-bottom: var(--space-xl);
+}
+
+.mb-2xl {
+  margin-bottom: var(--space-2xl);
+}
+
+.mb-3xl {
+  margin-bottom: var(--space-3xl);
+}
+
+.ml-0 {
+  margin-left: 0;
+}
+
+.ml-2xs {
+  margin-left: var(--space-2xs);
+}
+
+.ml-xs {
+  margin-left: var(--space-xs);
+}
+
+.ml-s {
+  margin-left: var(--space-s);
+}
+
+.ml-m {
+  margin-left: var(--space-m);
+}
+
+.ml-l {
+  margin-left: var(--space-l);
+}
+
+.ml-xl {
+  margin-left: var(--space-xl);
+}
+
+.ml-2xl {
+  margin-left: var(--space-2xl);
+}
+
+.ml-3xl {
+  margin-left: var(--space-3xl);
+}
+
+.mr-0 {
+  margin-right: 0;
+}
+
+.mr-2xs {
+  margin-right: var(--space-2xs);
+}
+
+.mr-xs {
+  margin-right: var(--space-xs);
+}
+
+.mr-s {
+  margin-right: var(--space-s);
+}
+
+.mr-m {
+  margin-right: var(--space-m);
+}
+
+.mr-l {
+  margin-right: var(--space-l);
+}
+
+.mr-xl {
+  margin-right: var(--space-xl);
+}
+
+.mr-2xl {
+  margin-right: var(--space-2xl);
+}
+
+.mr-3xl {
+  margin-right: var(--space-3xl);
+}

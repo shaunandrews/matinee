@@ -5,6 +5,7 @@ import type { PlexLogEntry } from '../plex'
 import Button from './Button.vue'
 
 type PlaybackMode = 'direct' | 'transcode'
+type PlaybackPipeline = 'none' | 'direct' | 'hls-js' | 'native-hls'
 type WebkitPresentationMode = 'inline' | 'fullscreen' | 'picture-in-picture'
 type PictureInPictureDocument = Document & {
   pictureInPictureEnabled?: boolean
@@ -27,6 +28,10 @@ const props = defineProps<{
   itemType: string
   title?: string
   playbackNote: string
+  playRequestId: number
+  nextUpTitle: string
+  nextUpCountdown: number
+  showNextUp: boolean
   embeddedBrowser: boolean
   externalBrowserUrl: string
 }>()
@@ -35,6 +40,8 @@ const emit = defineEmits<{
   log: [entry: Omit<PlexLogEntry, 'id' | 'timestamp'>]
   dragStart: [event: PointerEvent]
   mediaSize: [size: { width: number; height: number }]
+  progress: [progress: { currentTime: number; duration: number; paused: boolean }]
+  playNextUp: []
 }>()
 
 const videoElement = ref<HTMLVideoElement | null>(null)
@@ -47,9 +54,11 @@ const shouldShowPlayer = computed(() => Boolean(props.source && props.itemType !
 let hls: Hls | null = null
 let attachedKey = ''
 let restoredKey = ''
+let playbackPipeline: PlaybackPipeline = 'none'
+let nativeHlsFallbackAttempted = false
 
 watch(
-  () => [props.source, props.mode, props.itemKey] as const,
+  () => [props.source, props.mode, props.itemKey, props.playRequestId] as const,
   async () => {
     await attachPlayer()
   },
@@ -71,7 +80,8 @@ async function attachPlayer() {
   await nextTick()
 
   const video = videoElement.value
-  const nextKey = `${props.mode}:${props.source}:${props.itemKey}`
+  const nextKey = `${props.mode}:${props.source}:${props.itemKey}:${props.playRequestId}`
+  const shouldAutoplay = props.playRequestId > 0
 
   if (!props.source || props.itemType === 'show') {
     savePlaybackSnapshot()
@@ -96,107 +106,154 @@ async function attachPlayer() {
   videoError.value = ''
   isVideoReady.value = false
   restoredKey = ''
+  nativeHlsFallbackAttempted = false
   syncPictureInPictureState()
 
   if (props.mode === 'transcode') {
-    if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    if (Hls.isSupported()) {
+      attachHlsJsPlayer(shouldAutoplay)
+      return
+    }
+
+    if (canPlayNativeHls(video)) {
+      playbackPipeline = 'native-hls'
       video.src = props.source
-      restorePlaybackPosition()
+      restorePlaybackPosition(shouldAutoplay)
       return
     }
 
-    if (!Hls.isSupported()) {
-      videoError.value = 'This browser cannot play HLS streams.'
-      return
-    }
-
-    hls = new Hls({
-      enableWorker: true,
-      lowLatencyMode: false,
-      debug: false,
-      defaultAudioCodec: 'mp4a.40.2',
-    })
-
-    emit('log', {
-      level: 'info',
-      message: 'Browser media support',
-      detail: JSON.stringify(getMediaSupportSnapshot(), null, 2),
-    })
-    hls.on(Hls.Events.MEDIA_ATTACHED, () => {
-      hls?.loadSource(props.source)
-    })
-    hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
-      emit('log', {
-        level: 'info',
-        message: 'HLS manifest parsed',
-        detail: `${data.levels.length} level(s); first level codecs: ${[
-          data.levels[0]?.videoCodec,
-          data.levels[0]?.audioCodec,
-        ]
-          .filter(Boolean)
-          .join(', ') || 'not advertised'}`,
-      })
-      restorePlaybackPosition()
-    })
-    hls.on(Hls.Events.FRAG_PARSING_INIT_SEGMENT, (_event, data) => {
-      const tracks = (data as unknown as { tracks?: Record<string, Record<string, unknown>> }).tracks ?? {}
-
-      emit('log', {
-        level: 'info',
-        message: 'HLS init segment parsed',
-        detail: JSON.stringify(
-          Object.fromEntries(
-            Object.entries(tracks).map(([name, track]) => [
-              name,
-              {
-                container: track.container,
-                codec: track.codec,
-                levelCodec: track.levelCodec,
-                metadata: track.metadata,
-              },
-            ]),
-          ),
-          null,
-          2,
-        ),
-      })
-    })
-    hls.on(Hls.Events.ERROR, (_event, data) => {
-      const status = data.response?.code ? ` (${data.response.code})` : ''
-      const responseText = data.response?.text ? ` ${data.response.text}` : ''
-      const reason = 'reason' in data && data.reason ? ` ${data.reason}` : ''
-      const networkUrl = data.networkDetails?.url ? `\nURL: ${data.networkDetails.url}` : ''
-      const fatal = data.fatal ? ' Fatal error.' : ''
-
-      videoError.value = `HLS playback failed while ${data.type}: ${data.details}${status}.${reason}${fatal}${responseText}`
-      emit('log', {
-        level: data.fatal ? 'error' : 'info',
-        message: `HLS ${data.type}: ${data.details}`,
-        detail: [
-          `Fatal: ${data.fatal}`,
-          `Status: ${data.response?.code ?? 'n/a'}`,
-          `Reason: ${reason.trim() || 'n/a'}`,
-          `Mode: ${props.mode}`,
-          `Source: ${props.source}`,
-          networkUrl.trim(),
-          responseText ? `Response: ${responseText}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n'),
-      })
-    })
-    hls.attachMedia(video)
+    videoError.value = 'This browser cannot play HLS streams.'
     return
   }
 
+  playbackPipeline = 'direct'
   video.src = props.source
-  restorePlaybackPosition()
+  restorePlaybackPosition(shouldAutoplay)
+}
+
+function attachHlsJsPlayer(shouldAutoplay: boolean) {
+  const video = videoElement.value
+
+  if (!video) {
+    return
+  }
+
+  playbackPipeline = 'hls-js'
+  hls?.destroy()
+  hls = new Hls({
+    enableWorker: true,
+    lowLatencyMode: false,
+    debug: false,
+    defaultAudioCodec: 'mp4a.40.2',
+  })
+
+  emit('log', {
+    level: 'info',
+    message: 'Browser media support',
+    detail: JSON.stringify(getMediaSupportSnapshot(), null, 2),
+  })
+  hls.on(Hls.Events.MEDIA_ATTACHED, () => {
+    hls?.loadSource(props.source)
+  })
+  hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
+    emit('log', {
+      level: 'info',
+      message: 'HLS manifest parsed',
+      detail: `${data.levels.length} level(s); first level codecs: ${[
+        data.levels[0]?.videoCodec,
+        data.levels[0]?.audioCodec,
+      ]
+        .filter(Boolean)
+        .join(', ') || 'not advertised'}`,
+    })
+    restorePlaybackPosition(shouldAutoplay)
+  })
+  hls.on(Hls.Events.FRAG_PARSING_INIT_SEGMENT, (_event, data) => {
+    const tracks = (data as unknown as { tracks?: Record<string, Record<string, unknown>> }).tracks ?? {}
+
+    emit('log', {
+      level: 'info',
+      message: 'HLS init segment parsed',
+      detail: JSON.stringify(
+        Object.fromEntries(
+          Object.entries(tracks).map(([name, track]) => [
+            name,
+            {
+              container: track.container,
+              codec: track.codec,
+              levelCodec: track.levelCodec,
+              metadata: track.metadata,
+            },
+          ]),
+        ),
+        null,
+        2,
+      ),
+    })
+  })
+  hls.on(Hls.Events.ERROR, (_event, data) => {
+    const status = data.response?.code ? ` (${data.response.code})` : ''
+    const responseText = data.response?.text ? ` ${data.response.text}` : ''
+    const reason = 'reason' in data && data.reason ? ` ${data.reason}` : ''
+    const networkUrl = data.networkDetails?.url ? `\nURL: ${data.networkDetails.url}` : ''
+    const fatal = data.fatal ? ' Fatal error.' : ''
+
+    if (data.fatal) {
+      videoError.value = `HLS playback failed while ${data.type}: ${data.details}${status}.${reason}${fatal}${responseText}`
+    }
+
+    emit('log', {
+      level: data.fatal ? 'error' : 'info',
+      message: data.fatal
+        ? `HLS ${data.type}: ${data.details}`
+        : `HLS recovered ${data.type}: ${data.details}`,
+      detail: [
+        `Fatal: ${data.fatal}`,
+        `Status: ${data.response?.code ?? 'n/a'}`,
+        `Reason: ${reason.trim() || 'n/a'}`,
+        `Mode: ${props.mode}`,
+        `Source: ${props.source}`,
+        networkUrl.trim(),
+        responseText ? `Response: ${responseText}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    })
+  })
+  hls.attachMedia(video)
+}
+
+function canPlayNativeHls(video: HTMLVideoElement) {
+  return Boolean(video.canPlayType('application/vnd.apple.mpegurl'))
 }
 
 function onVideoError(event: Event) {
   const video = event.target as HTMLVideoElement
   const code = video.error?.code
   const nativeMessage = video.error?.message
+
+  if (
+    props.mode === 'transcode' &&
+    playbackPipeline === 'native-hls' &&
+    !nativeHlsFallbackAttempted &&
+    Hls.isSupported()
+  ) {
+    nativeHlsFallbackAttempted = true
+    savePlaybackSnapshot()
+    videoError.value = ''
+    restoredKey = ''
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
+    emit('log', {
+      level: 'info',
+      message: 'Retrying HLS playback with hls.js',
+      detail: `Native HLS failed with media error ${code ?? 'unknown'}: ${nativeMessage || 'none'}`,
+    })
+    attachHlsJsPlayer(true)
+    return
+  }
+
   const message = code
     ? `Browser media error ${code}${nativeMessage ? `: ${nativeMessage}` : ''}`
     : 'Browser could not play this media.'
@@ -218,6 +275,7 @@ function onLoadedMetadata() {
   isVideoReady.value = true
   syncPictureInPictureState()
   restorePlaybackPosition()
+  emitProgress()
 
   if (videoElement.value?.videoWidth && videoElement.value.videoHeight) {
     emit('mediaSize', {
@@ -225,6 +283,20 @@ function onLoadedMetadata() {
       height: videoElement.value.videoHeight,
     })
   }
+}
+
+function emitProgress() {
+  const video = videoElement.value
+
+  if (!video) {
+    return
+  }
+
+  emit('progress', {
+    currentTime: video.currentTime,
+    duration: video.duration,
+    paused: video.paused,
+  })
 }
 
 async function togglePictureInPicture() {
@@ -320,6 +392,7 @@ function destroyPlayer() {
     video.load()
   }
 
+  playbackPipeline = 'none'
   isVideoReady.value = false
   syncPictureInPictureState()
 }
@@ -344,21 +417,21 @@ function savePlaybackSnapshot() {
   )
 }
 
-function restorePlaybackPosition() {
+function restorePlaybackPosition(shouldAutoplay = false) {
   const video = videoElement.value
   const state = readPlaybackState()
   const key = `${props.itemKey}:${props.source}`
 
-  if (!video || !state || restoredKey === key || state.itemKey !== props.itemKey) {
+  if (!video || restoredKey === key) {
     return
   }
 
   const restore = () => {
-    if (state.currentTime > 1 && Number.isFinite(video.duration)) {
+    if (state?.itemKey === props.itemKey && state.currentTime > 1 && Number.isFinite(video.duration)) {
       video.currentTime = Math.min(state.currentTime, Math.max(video.duration - 2, 0))
     }
 
-    if (!state.paused) {
+    if (shouldAutoplay || (state?.itemKey === props.itemKey && !state.paused)) {
       void video.play().catch(() => undefined)
     }
 
@@ -404,18 +477,18 @@ function getMediaSupportSnapshot() {
 </script>
 
 <template>
-  <p v-if="embeddedBrowser" class="error playback-error">
+  <p v-if="embeddedBrowser" class="error playback-error p-m mb-l">
     This embedded Electron browser is rejecting Plex's AAC audio decoder init. Use this same local app in Chrome or Safari:
     <a :href="externalBrowserUrl" target="_blank" rel="noreferrer">{{ externalBrowserUrl }}</a>
   </p>
-  <p v-if="videoError && playbackNote" class="playback-note">
+  <p v-if="videoError && playbackNote" class="playback-note p-m">
     Auto selected {{ mode }} playback. {{ playbackNote }}.
   </p>
-  <p v-if="videoError" class="error playback-error">{{ videoError }}</p>
-  <div v-if="shouldShowPlayer" class="player-shell">
+  <p v-if="videoError" class="error playback-error p-m mb-l">{{ videoError }}</p>
+  <div v-if="shouldShowPlayer" class="player-shell grid h-full min-h-0 overflow-hidden rounded-inherit">
     <video
       ref="videoElement"
-      class="player"
+      class="player block w-full h-full min-h-0"
       controls
       playsinline
       preload="metadata"
@@ -423,21 +496,23 @@ function getMediaSupportSnapshot() {
       @error="onVideoError"
       @leavepictureinpicture="syncPictureInPictureState"
       @loadedmetadata="onLoadedMetadata"
-      @pause="savePlaybackSnapshot"
-      @timeupdate="savePlaybackSnapshot"
+      @pause="savePlaybackSnapshot(); emitProgress()"
+      @play="emitProgress"
+      @timeupdate="savePlaybackSnapshot(); emitProgress()"
       @webkitpresentationmodechanged="syncPictureInPictureState"
     />
 
-    <div class="player-bar">
-      <h2 v-if="title" class="player-title" @pointerdown="emit('dragStart', $event)">
+    <div class="player-bar hstack items-center gap-s min-w-0 p-s">
+      <h2 v-if="title" class="player-title flex-1 min-w-0 mb-0 overflow-hidden whitespace-nowrap" @pointerdown="emit('dragStart', $event)">
         {{ title }}
       </h2>
 
-      <div class="player-actions">
+      <div class="player-actions hstack flex-none flex-nowrap gap-xs justify-end">
         <slot name="actions" />
 
         <Button
           v-if="canUsePictureInPicture"
+          class="px-s py-xs"
           type="button"
           :disabled="!isVideoReady"
           @click="togglePictureInPicture"
@@ -445,6 +520,15 @@ function getMediaSupportSnapshot() {
           {{ isPictureInPicture ? 'Exit PiP' : 'PiP' }}
         </Button>
       </div>
+    </div>
+
+    <div v-if="showNextUp && nextUpTitle" class="next-up hstack items-center gap-s justify-between min-w-0 p-s" aria-live="polite">
+      <div class="next-up-copy grid gap-2xs min-w-0">
+        <small>Next up in {{ nextUpCountdown }}s</small>
+        <strong class="overflow-hidden whitespace-nowrap">{{ nextUpTitle }}</strong>
+      </div>
+
+      <Button class="px-s py-xs" type="button" @click="emit('playNextUp')">Play now</Button>
     </div>
   </div>
   <p v-else class="hint">No playable media part was returned for this item.</p>
@@ -459,64 +543,57 @@ function getMediaSupportSnapshot() {
 }
 
 .playback-note {
-  border: 1px solid var(--color-border);
-  padding: var(--space-m);
-}
-
-.playback-error {
-  margin-bottom: var(--space-l);
+  border: 1px solid var(--color-chrome-border);
 }
 
 .error {
-  border: 1px solid var(--color-danger-border);
-  padding: var(--space-m);
-  color: var(--color-danger-text);
+  border: 1px solid var(--color-chrome-border);
+  color: var(--color-chrome-fg);
 }
 
 .hint {
-  color: var(--color-muted);
+  color: var(--color-chrome-fg-muted);
 }
 
 .player-shell {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-  border-radius: inherit;
-  background: var(--color-black);
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  background: #000;
+}
+
+.next-up {
+  border-top: 1px solid var(--color-chrome-border);
+  background: var(--color-chrome-bg);
+}
+
+.next-up-copy small {
+  color: var(--color-chrome-fg-muted);
+  font-size: var(--font-size-2xs);
+}
+
+.next-up-copy strong {
+  font-size: var(--font-size-sm);
+  text-overflow: ellipsis;
+}
+
+.next-up :deep(.button) {
+  flex: 0 0 auto;
+  padding: var(--space-2xs) var(--space-s);
+  font-size: var(--font-size-2xs);
+  white-space: nowrap;
 }
 
 .player-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-s);
-  min-width: 0;
-  padding: var(--space-s);
-  background: var(--color-surface);
+  background: var(--color-chrome-bg);
 }
 
 .player-title {
-  overflow: hidden;
-  flex: 1 1 auto;
-  min-width: 0;
-  margin-bottom: 0;
   font-size: var(--font-size-sm);
   font-weight: 600;
   line-height: 1.2;
   text-overflow: ellipsis;
-  white-space: nowrap;
   cursor: move;
   user-select: none;
   touch-action: none;
-}
-
-.player-actions {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: nowrap;
-  gap: var(--space-xs);
-  justify-content: flex-end;
 }
 
 .player-actions :deep(.button) {
@@ -527,12 +604,8 @@ function getMediaSupportSnapshot() {
 }
 
 .player {
-  display: block;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
   max-height: 70svh;
   object-fit: contain;
-  background: var(--color-black);
+  background: #000;
 }
 </style>

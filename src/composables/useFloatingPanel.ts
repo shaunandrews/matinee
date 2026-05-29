@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 type PanelPosition = {
   x: number
@@ -21,6 +21,10 @@ type DragState = {
 
 type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se'
 
+const DEFAULT_MARGIN = 16
+const MIN_WIDTH = 288
+const MIN_HEIGHT = 176
+
 export function useFloatingPanel() {
   const position = ref<PanelPosition | null>(null)
   const size = ref<PanelSize | null>(null)
@@ -29,12 +33,15 @@ export function useFloatingPanel() {
 
   let drag: DragState | null = null
   let resize: (DragState & { corner: ResizeCorner }) | null = null
+  let viewportFrame = 0
 
   const style = computed(() => {
     if (isFullSize.value) {
       return {
         left: '0',
         top: '0',
+        right: 'auto',
+        bottom: 'auto',
         width: '100vw',
         height: '100svh',
       }
@@ -47,6 +54,8 @@ export function useFloatingPanel() {
     return {
       left: position.value ? `${position.value.x}px` : undefined,
       top: position.value ? `${position.value.y}px` : undefined,
+      right: position.value ? 'auto' : undefined,
+      bottom: position.value ? 'auto' : undefined,
       width: size.value ? `${size.value.width}px` : undefined,
       height: size.value ? `${size.value.height}px` : undefined,
     }
@@ -79,12 +88,15 @@ export function useFloatingPanel() {
       return
     }
 
-    const margin = 16
     const chromeWidth = 18
     const chromeHeight = 46
     const aspectRatio = mediaSize.width / mediaSize.height
-    const maxPanelWidth = Math.min(window.innerWidth - margin * 2, 640)
-    const maxPanelHeight = Math.min(window.innerHeight - margin * 2, window.innerHeight * 0.72)
+    const viewport = getViewportSize()
+    const maxPanelWidth = Math.min(viewport.width - DEFAULT_MARGIN * 2, 640)
+    const maxPanelHeight = Math.min(
+      viewport.height - DEFAULT_MARGIN * 2,
+      viewport.height * 0.72,
+    )
     const preferredVideoWidth = aspectRatio >= 1 ? 560 : 360
     let videoWidth = Math.min(maxPanelWidth - chromeWidth, preferredVideoWidth)
     let videoHeight = videoWidth / aspectRatio
@@ -101,8 +113,8 @@ export function useFloatingPanel() {
 
     if (position.value) {
       position.value = {
-        x: clamp(position.value.x, 0, Math.max(0, window.innerWidth - size.value.width)),
-        y: clamp(position.value.y, 0, Math.max(0, window.innerHeight - size.value.height)),
+        x: clamp(position.value.x, 0, Math.max(0, viewport.width - size.value.width)),
+        y: clamp(position.value.y, 0, Math.max(0, viewport.height - size.value.height)),
       }
     }
   }
@@ -174,8 +186,16 @@ export function useFloatingPanel() {
     }
 
     position.value = {
-      x: clamp(drag.originX + event.clientX - drag.startX, 0, Math.max(0, window.innerWidth - drag.width)),
-      y: clamp(drag.originY + event.clientY - drag.startY, 0, Math.max(0, window.innerHeight - drag.height)),
+      x: clamp(
+        drag.originX + event.clientX - drag.startX,
+        0,
+        Math.max(0, getViewportSize().width - drag.width),
+      ),
+      y: clamp(
+        drag.originY + event.clientY - drag.startY,
+        0,
+        Math.max(0, getViewportSize().height - drag.height),
+      ),
     }
   }
 
@@ -184,8 +204,7 @@ export function useFloatingPanel() {
       return
     }
 
-    const minWidth = 288
-    const minHeight = 176
+    const viewport = getViewportSize()
     const deltaX = event.clientX - resize.startX
     const deltaY = event.clientY - resize.startY
     const movesLeft = resize.corner.includes('w')
@@ -195,27 +214,71 @@ export function useFloatingPanel() {
     let nextWidth = resize.width + (movesLeft ? -deltaX : deltaX)
     let nextHeight = resize.height + (movesTop ? -deltaY : deltaY)
 
-    if (nextWidth < minWidth) {
+    if (nextWidth < MIN_WIDTH) {
       if (movesLeft) {
-        nextX -= minWidth - nextWidth
+        nextX -= MIN_WIDTH - nextWidth
       }
-      nextWidth = minWidth
+      nextWidth = MIN_WIDTH
     }
 
-    if (nextHeight < minHeight) {
+    if (nextHeight < MIN_HEIGHT) {
       if (movesTop) {
-        nextY -= minHeight - nextHeight
+        nextY -= MIN_HEIGHT - nextHeight
       }
-      nextHeight = minHeight
+      nextHeight = MIN_HEIGHT
     }
 
-    nextX = clamp(nextX, 0, Math.max(0, window.innerWidth - minWidth))
-    nextY = clamp(nextY, 0, Math.max(0, window.innerHeight - minHeight))
-    nextWidth = clamp(nextWidth, minWidth, window.innerWidth - nextX)
-    nextHeight = clamp(nextHeight, minHeight, window.innerHeight - nextY)
+    nextX = clamp(nextX, 0, Math.max(0, viewport.width - MIN_WIDTH))
+    nextY = clamp(nextY, 0, Math.max(0, viewport.height - MIN_HEIGHT))
+    nextWidth = clamp(nextWidth, MIN_WIDTH, viewport.width - nextX)
+    nextHeight = clamp(nextHeight, MIN_HEIGHT, viewport.height - nextY)
 
     position.value = { x: nextX, y: nextY }
     size.value = { width: nextWidth, height: nextHeight }
+  }
+
+  function scheduleViewportFit() {
+    if (viewportFrame) {
+      return
+    }
+
+    viewportFrame = requestAnimationFrame(() => {
+      viewportFrame = 0
+      fitToViewport()
+    })
+  }
+
+  function fitToViewport() {
+    if (isFullSize.value) {
+      return
+    }
+
+    const viewport = getViewportSize()
+    const nextSize = size.value
+      ? {
+          width: clamp(size.value.width, Math.min(MIN_WIDTH, viewport.width), viewport.width),
+          height: clamp(size.value.height, Math.min(MIN_HEIGHT, viewport.height), viewport.height),
+        }
+      : null
+
+    if (nextSize && (nextSize.width !== size.value?.width || nextSize.height !== size.value?.height)) {
+      size.value = nextSize
+    }
+
+    if (!position.value) {
+      return
+    }
+
+    const panelWidth = nextSize?.width ?? MIN_WIDTH
+    const panelHeight = nextSize?.height ?? MIN_HEIGHT
+    const nextPosition = {
+      x: clamp(position.value.x, 0, Math.max(0, viewport.width - panelWidth)),
+      y: clamp(position.value.y, 0, Math.max(0, viewport.height - panelHeight)),
+    }
+
+    if (nextPosition.x !== position.value.x || nextPosition.y !== position.value.y) {
+      position.value = nextPosition
+    }
   }
 
   function endDrag() {
@@ -229,8 +292,16 @@ export function useFloatingPanel() {
   }
 
   onBeforeUnmount(() => {
+    window.removeEventListener('resize', scheduleViewportFit)
+    window.visualViewport?.removeEventListener('resize', scheduleViewportFit)
+    cancelAnimationFrame(viewportFrame)
     endDrag()
     endResize()
+  })
+
+  onMounted(() => {
+    window.addEventListener('resize', scheduleViewportFit, { passive: true })
+    window.visualViewport?.addEventListener('resize', scheduleViewportFit, { passive: true })
   })
 
   return {
@@ -241,6 +312,13 @@ export function useFloatingPanel() {
     startResize,
     style,
     toggleFullSize,
+  }
+}
+
+function getViewportSize() {
+  return {
+    width: Math.round(window.visualViewport?.width ?? window.innerWidth),
+    height: Math.round(window.visualViewport?.height ?? window.innerHeight),
   }
 }
 

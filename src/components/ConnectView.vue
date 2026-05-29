@@ -16,20 +16,24 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <main class="connect-screen">
-    <section class="connect-panel" aria-label="Find Plex server">
-      <p class="eyebrow">Matinee</p>
-      <h1>Find Plex</h1>
+  <main class="connect-screen grid place-items-start-center px-l py-2xl">
+    <section class="connect-panel grid gap-l" aria-label="Find Plex server">
+      <div class="brand hstack items-center gap-s">
+        <img class="flex-none" src="/favicon.svg" alt="" aria-hidden="true" />
+        <p class="eyebrow mb-0">Matinee</p>
+      </div>
+      <h1 class="mb-0">Find Plex</h1>
 
       <p v-if="isConnecting">Connecting to your saved Plex server...</p>
       <p v-else-if="isDiscovering">Scanning your local network...</p>
       <p v-else-if="discoveredServers.length">Select a Plex server.</p>
       <p v-else>No Plex servers found yet.</p>
 
-      <div v-if="discoveredServers.length" class="discovered">
+      <div v-if="discoveredServers.length" class="discovered grid gap-m">
         <Button
           v-for="server in discoveredServers"
           :key="`${server.host}:${server.port}`"
+          class="server-button grid gap-xs w-full px-s py-xs text-left"
           type="button"
           @click="emit('selectServer', server)"
         >
@@ -38,60 +42,45 @@ const emit = defineEmits<{
         </Button>
       </div>
 
-      <Button type="button" :disabled="isDiscovering || isConnecting" @click="emit('scan')">
+      <Button class="px-s py-xs" type="button" :disabled="isDiscovering || isConnecting" @click="emit('scan')">
         {{ isDiscovering ? 'Scanning...' : 'Scan again' }}
       </Button>
 
-      <p v-if="error" class="error">{{ error }}</p>
+      <p v-if="error" class="error p-m">{{ error }}</p>
     </section>
   </main>
 </template>
 
 <style scoped>
 .connect-screen {
-  display: grid;
   min-height: 100svh;
-  place-items: start center;
-  padding: var(--space-2xl) var(--space-l);
 }
 
 .connect-panel {
-  display: grid;
-  gap: var(--space-l);
   width: min(100%, 34rem);
 }
 
+.brand img {
+  width: 3rem;
+  height: 3rem;
+}
+
 .eyebrow {
-  margin-bottom: var(--space-xs);
-  color: var(--color-muted);
+  color: var(--color-chrome-fg-muted);
   font-size: var(--font-size-xs);
   text-transform: uppercase;
 }
 
 h1 {
-  margin-bottom: 0;
   font-size: var(--font-size-xl);
 }
 
-.discovered {
-  display: grid;
-  gap: var(--space-m);
-}
-
-.discovered :deep(.button) {
-  display: grid;
-  gap: var(--space-xs);
-  width: 100%;
-  text-align: left;
-}
-
 .discovered small {
-  color: var(--color-muted);
+  color: var(--color-chrome-fg-muted);
 }
 
 .error {
-  border: 1px solid var(--color-danger-border);
-  padding: var(--space-m);
-  color: var(--color-danger-text);
+  border: 1px solid var(--color-chrome-border);
+  color: var(--color-chrome-fg);
 }
 </style>

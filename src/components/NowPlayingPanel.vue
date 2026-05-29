@@ -15,6 +15,10 @@ defineProps<{
   itemType: string
   title: string
   playbackNote: string
+  playRequestId: number
+  nextUpTitle: string
+  nextUpCountdown: number
+  showNextUp: boolean
   embeddedBrowser: boolean
   externalBrowserUrl: string
   isFullSize: boolean
@@ -28,13 +32,15 @@ const emit = defineEmits<{
   stop: []
   log: [entry: Omit<PlexLogEntry, 'id' | 'timestamp'>]
   mediaSize: [size: { width: number; height: number }]
+  progress: [progress: { currentTime: number; duration: number; paused: boolean }]
+  playNextUp: []
 }>()
 </script>
 
 <template>
   <section
-    class="now-playing"
-    :class="{ 'full-size': isFullSize }"
+    class="now-playing grid overflow-hidden rounded-m"
+    :class="{ 'full-size': isFullSize, 'rounded-0': isFullSize }"
     :style="style"
     aria-label="Now playing"
   >
@@ -45,17 +51,23 @@ const emit = defineEmits<{
       :item-type="itemType"
       :title="title"
       :playback-note="playbackNote"
+      :play-request-id="playRequestId"
+      :next-up-title="nextUpTitle"
+      :next-up-countdown="nextUpCountdown"
+      :show-next-up="showNextUp"
       :embedded-browser="embeddedBrowser"
       :external-browser-url="externalBrowserUrl"
       @drag-start="emit('dragStart', $event)"
       @log="emit('log', $event)"
       @media-size="emit('mediaSize', $event)"
+      @progress="emit('progress', $event)"
+      @play-next-up="emit('playNextUp')"
     >
       <template #actions>
-        <Button type="button" :aria-pressed="isFullSize" @click="emit('fullSizeToggle')">
+        <Button class="px-s py-xs" type="button" :aria-pressed="isFullSize" @click="emit('fullSizeToggle')">
           {{ isFullSize ? 'Float' : 'Full' }}
         </Button>
-        <Button type="button" @click="emit('stop')">Stop</Button>
+        <Button class="px-s py-xs" type="button" @click="emit('stop')">Stop</Button>
       </template>
     </PlexPlayer>
 
@@ -73,7 +85,6 @@ const emit = defineEmits<{
 
 <style scoped>
 .now-playing {
-  display: grid;
   position: fixed;
   z-index: 10;
   right: var(--space-l);
@@ -85,15 +96,13 @@ const emit = defineEmits<{
   max-width: calc(100vw - var(--space-l));
   max-height: calc(100svh - var(--space-l));
   overflow: hidden;
-  border-radius: 14px;
-  background: var(--color-black);
-  box-shadow: 0 0.75rem 2rem var(--color-panel-shadow);
+  background: #000;
+  box-shadow: 0 0.75rem 2rem rgb(0 0 0 / 24%);
 }
 
 .now-playing.full-size {
   max-width: 100vw;
   max-height: 100svh;
-  border-radius: 0;
 }
 
 .now-playing :deep(.player) {

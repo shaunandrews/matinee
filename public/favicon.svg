@@ -1,1 +1,68 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="46" fill="none" viewBox="0 0 48 46"><path fill="#863bff" d="M25.946 44.938c-.664.845-2.021.375-2.021-.698V33.937a2.26 2.26 0 0 0-2.262-2.262H10.287c-.92 0-1.456-1.04-.92-1.788l7.48-10.471c1.07-1.497 0-3.578-1.842-3.578H1.237c-.92 0-1.456-1.04-.92-1.788L10.013.474c.214-.297.556-.474.92-.474h28.894c.92 0 1.456 1.04.92 1.788l-7.48 10.471c-1.07 1.498 0 3.579 1.842 3.579h11.377c.943 0 1.473 1.088.89 1.83L25.947 44.94z" style="fill:#863bff;fill:color(display-p3 .5252 .23 1);fill-opacity:1"/><mask id="a" width="48" height="46" x="0" y="0" maskUnits="userSpaceOnUse" style="mask-type:alpha"><path fill="#000" d="M25.842 44.938c-.664.844-2.021.375-2.021-.698V33.937a2.26 2.26 0 0 0-2.262-2.262H10.183c-.92 0-1.456-1.04-.92-1.788l7.48-10.471c1.07-1.498 0-3.579-1.842-3.579H1.133c-.92 0-1.456-1.04-.92-1.787L9.91.473c.214-.297.556-.474.92-.474h28.894c.92 0 1.456 1.04.92 1.788l-7.48 10.471c-1.07 1.498 0 3.578 1.842 3.578h11.377c.943 0 1.473 1.088.89 1.832L25.843 44.94z" style="fill:#000;fill-opacity:1"/></mask><g mask="url(#a)"><g filter="url(#b)"><ellipse cx="5.508" cy="14.704" fill="#ede6ff" rx="5.508" ry="14.704" style="fill:#ede6ff;fill:color(display-p3 .9275 .9033 1);fill-opacity:1" transform="matrix(.00324 1 1 -.00324 -4.47 31.516)"/></g><g filter="url(#c)"><ellipse cx="10.399" cy="29.851" fill="#ede6ff" rx="10.399" ry="29.851" style="fill:#ede6ff;fill:color(display-p3 .9275 .9033 1);fill-opacity:1" transform="matrix(.00324 1 1 -.00324 -39.328 7.883)"/></g><g filter="url(#d)"><ellipse cx="5.508" cy="30.487" fill="#7e14ff" rx="5.508" ry="30.487" style="fill:#7e14ff;fill:color(display-p3 .4922 .0767 1);fill-opacity:1" transform="rotate(89.814 -25.913 -14.639)scale(1 -1)"/></g><g filter="url(#e)"><ellipse cx="5.508" cy="30.599" fill="#7e14ff" rx="5.508" ry="30.599" style="fill:#7e14ff;fill:color(display-p3 .4922 .0767 1);fill-opacity:1" transform="rotate(89.814 -32.644 -3.334)scale(1 -1)"/></g><g filter="url(#f)"><ellipse cx="5.508" cy="30.599" fill="#7e14ff" rx="5.508" ry="30.599" style="fill:#7e14ff;fill:color(display-p3 .4922 .0767 1);fill-opacity:1" transform="matrix(.00324 1 1 -.00324 -34.34 30.47)"/></g><g filter="url(#g)"><ellipse cx="14.072" cy="22.078" fill="#ede6ff" rx="14.072" ry="22.078" style="fill:#ede6ff;fill:color(display-p3 .9275 .9033 1);fill-opacity:1" transform="rotate(93.35 24.506 48.493)scale(-1 1)"/></g><g filter="url(#h)"><ellipse cx="3.47" cy="21.501" fill="#7e14ff" rx="3.47" ry="21.501" style="fill:#7e14ff;fill:color(display-p3 .4922 .0767 1);fill-opacity:1" transform="rotate(89.009 28.708 47.59)scale(-1 1)"/></g><g filter="url(#i)"><ellipse cx="3.47" cy="21.501" fill="#7e14ff" rx="3.47" ry="21.501" style="fill:#7e14ff;fill:color(display-p3 .4922 .0767 1);fill-opacity:1" transform="rotate(89.009 28.708 47.59)scale(-1 1)"/></g><g filter="url(#j)"><ellipse cx=".387" cy="8.972" fill="#7e14ff" rx="4.407" ry="29.108" style="fill:#7e14ff;fill:color(display-p3 .4922 .0767 1);fill-opacity:1" transform="rotate(39.51 .387 8.972)"/></g><g filter="url(#k)"><ellipse cx="47.523" cy="-6.092" fill="#7e14ff" rx="4.407" ry="29.108" style="fill:#7e14ff;fill:color(display-p3 .4922 .0767 1);fill-opacity:1" transform="rotate(37.892 47.523 -6.092)"/></g><g filter="url(#l)"><ellipse cx="41.412" cy="6.333" fill="#47bfff" rx="5.971" ry="9.665" style="fill:#47bfff;fill:color(display-p3 .2799 .748 1);fill-opacity:1" transform="rotate(37.892 41.412 6.333)"/></g><g filter="url(#m)"><ellipse cx="-1.879" cy="38.332" fill="#7e14ff" rx="4.407" ry="29.108" style="fill:#7e14ff;fill:color(display-p3 .4922 .0767 1);fill-opacity:1" transform="rotate(37.892 -1.88 38.332)"/></g><g filter="url(#n)"><ellipse cx="-1.879" cy="38.332" fill="#7e14ff" rx="4.407" ry="29.108" style="fill:#7e14ff;fill:color(display-p3 .4922 .0767 1);fill-opacity:1" transform="rotate(37.892 -1.88 38.332)"/></g><g filter="url(#o)"><ellipse cx="35.651" cy="29.907" fill="#7e14ff" rx="4.407" ry="29.108" style="fill:#7e14ff;fill:color(display-p3 .4922 .0767 1);fill-opacity:1" transform="rotate(37.892 35.651 29.907)"/></g><g filter="url(#p)"><ellipse cx="38.418" cy="32.4" fill="#47bfff" rx="5.971" ry="15.297" style="fill:#47bfff;fill:color(display-p3 .2799 .748 1);fill-opacity:1" transform="rotate(37.892 38.418 32.4)"/></g></g><defs><filter id="b" width="60.045" height="41.654" x="-19.77" y="16.149" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/><feGaussianBlur result="effect1_foregroundBlur_2002_17158" stdDeviation="7.659"/></filter><filter id="c" width="90.34" height="51.437" x="-54.613" y="-7.533" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/><feGaussianBlur result="effect1_foregroundBlur_2002_17158" stdDeviation="7.659"/></filter><filter id="d" width="79.355" height="29.4" x="-49.64" y="2.03" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/><feGaussianBlur result="effect1_foregroundBlur_2002_17158" stdDeviation="4.596"/></filter><filter id="e" width="79.579" height="29.4" x="-45.045" y="20.029" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/><feGaussianBlur result="effect1_foregroundBlur_2002_17158" stdDeviation="4.596"/></filter><filter id="f" width="79.579" height="29.4" x="-43.513" y="21.178" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/><feGaussianBlur result="effect1_foregroundBlur_2002_17158" stdDeviation="4.596"/></filter><filter id="g" width="74.749" height="58.852" x="15.756" y="-17.901" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/><feGaussianBlur result="effect1_foregroundBlur_2002_17158" stdDeviation="7.659"/></filter><filter id="h" width="61.377" height="25.362" x="23.548" y="2.284" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/><feGaussianBlur result="effect1_foregroundBlur_2002_17158" stdDeviation="4.596"/></filter><filter id="i" width="61.377" height="25.362" x="23.548" y="2.284" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/><feGaussianBlur result="effect1_foregroundBlur_2002_17158" stdDeviation="4.596"/></filter><filter id="j" width="56.045" height="63.649" x="-27.636" y="-22.853" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/><feGaussianBlur result="effect1_foregroundBlur_2002_17158" stdDeviation="4.596"/></filter><filter id="k" width="54.814" height="64.646" x="20.116" y="-38.415" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/><feGaussianBlur result="effect1_foregroundBlur_2002_17158" stdDeviation="4.596"/></filter><filter id="l" width="33.541" height="35.313" x="24.641" y="-11.323" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/><feGaussianBlur result="effect1_foregroundBlur_2002_17158" stdDeviation="4.596"/></filter><filter id="m" width="54.814" height="64.646" x="-29.286" y="6.009" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/><feGaussianBlur result="effect1_foregroundBlur_2002_17158" stdDeviation="4.596"/></filter><filter id="n" width="54.814" height="64.646" x="-29.286" y="6.009" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/><feGaussianBlur result="effect1_foregroundBlur_2002_17158" stdDeviation="4.596"/></filter><filter id="o" width="54.814" height="64.646" x="8.244" y="-2.416" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/><feGaussianBlur result="effect1_foregroundBlur_2002_17158" stdDeviation="4.596"/></filter><filter id="p" width="39.409" height="43.623" x="18.713" y="10.588" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix"/><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/><feGaussianBlur result="effect1_foregroundBlur_2002_17158" stdDeviation="4.596"/></filter></defs></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Matinee">
+  <defs>
+    <linearGradient id="app-bg" x1="190" x2="834" y1="120" y2="900" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#242853"/>
+      <stop offset="0.55" stop-color="#111534"/>
+      <stop offset="1" stop-color="#05081c"/>
+    </linearGradient>
+    <linearGradient id="curtain" x1="236" x2="806" y1="172" y2="704" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f23ca7"/>
+      <stop offset="0.47" stop-color="#ff5f5d"/>
+      <stop offset="1" stop-color="#ffb13c"/>
+    </linearGradient>
+    <linearGradient id="seat" x1="514" x2="514" y1="682" y2="838" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fb4778"/>
+      <stop offset="0.45" stop-color="#511127"/>
+      <stop offset="1" stop-color="#09061a"/>
+    </linearGradient>
+    <radialGradient id="screen-glow" cx="0" cy="0" r="1" gradientTransform="matrix(0 190 -270 0 512 535)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffcc68" stop-opacity="0.9"/>
+      <stop offset="0.42" stop-color="#ff5d54" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#080717" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft-shadow" x="80" y="90" width="864" height="858" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="20" stdDeviation="22" flood-color="#000" flood-opacity="0.42"/>
+    </filter>
+    <filter id="inner-shadow" x="208" y="170" width="608" height="646" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#050414" flood-opacity="0.75"/>
+    </filter>
+    <clipPath id="stage-clip">
+      <rect width="552" height="594" x="236" y="178" rx="74"/>
+    </clipPath>
+  </defs>
+
+  <rect width="812" height="812" x="106" y="106" fill="url(#app-bg)" filter="url(#soft-shadow)" rx="138"/>
+  <rect width="812" height="812" x="106" y="106" fill="none" stroke="#323969" stroke-opacity="0.65" rx="138"/>
+
+  <g clip-path="url(#stage-clip)" filter="url(#inner-shadow)">
+    <rect width="552" height="594" x="236" y="178" fill="#090714"/>
+    <path fill="url(#screen-glow)" d="M236 178h552v594H236z"/>
+
+    <path fill="url(#curtain)" d="M236 239c0-57 66-89 111-54l151 116c9 7 21 7 30 0l151-116c45-35 111-3 111 54v437c-75-54-126-147-126-252v-58c0-17-20-27-34-17L536 421c-14 11-34 11-48 0l-94-72c-14-10-34 0-34 17v58c0 105-50 198-124 252z"/>
+    <path fill="#090714" fill-opacity="0.58" d="M276 676c58-58 91-141 91-231v-79c0-12 14-19 24-12l97 74c14 11 34 11 48 0l97-74c10-7 24 0 24 12v79c0 90 34 173 92 231v96H276z"/>
+    <path fill="#ff406f" fill-opacity="0.7" d="M236 676c74-54 124-147 124-252v-58c0-17 20-27 34-17l5 4c-5 104-35 220-163 323zm552 0C714 622 664 529 664 424v-58c0-17-20-27-34-17l-5 4c5 104 35 220 163 323z"/>
+
+    <path fill="#fff8c9" d="M482 471c0-22 24-35 43-23l67 43c17 11 17 36 0 47l-67 43c-19 12-43-1-43-23z"/>
+    <path fill="#fff8c9" opacity="0.9" filter="url(#soft-shadow)" d="M482 471c0-22 24-35 43-23l67 43c17 11 17 36 0 47l-67 43c-19 12-43-1-43-23z"/>
+
+    <path fill="#411020" d="M236 649h552v36H236z"/>
+    <path fill="#ff5d5d" d="M236 648h552v3H236z"/>
+    <g fill="url(#seat)">
+      <path d="M298 682h112c20 0 37 17 37 37v78H261v-78c0-20 17-37 37-37z"/>
+      <path d="M479 682h112c20 0 37 17 37 37v78H442v-78c0-20 17-37 37-37z"/>
+      <path d="M660 682h112c20 0 37 17 37 37v78H623v-78c0-20 17-37 37-37z"/>
+      <path d="M248 704h96c24 0 44 20 44 44v71H204v-71c0-24 20-44 44-44z"/>
+      <path d="M431 720h116c20 0 37 17 37 37v74H394v-74c0-20 17-37 37-37z"/>
+      <path d="M619 720h116c20 0 37 17 37 37v74H582v-74c0-20 17-37 37-37z"/>
+      <path d="M798 704h96c24 0 44 20 44 44v71H754v-71c0-24 20-44 44-44z"/>
+    </g>
+    <g fill="none" stroke="#ff4772" stroke-opacity="0.72" stroke-width="5">
+      <path d="M261 719c0-20 17-37 37-37h112c20 0 37 17 37 37"/>
+      <path d="M442 719c0-20 17-37 37-37h112c20 0 37 17 37 37"/>
+      <path d="M623 719c0-20 17-37 37-37h112c20 0 37 17 37 37"/>
+      <path d="M204 748c0-24 20-44 44-44h96c24 0 44 20 44 44"/>
+      <path d="M394 757c0-20 17-37 37-37h116c20 0 37 17 37 37"/>
+      <path d="M582 757c0-20 17-37 37-37h116c20 0 37 17 37 37"/>
+    </g>
+  </g>
+</svg>

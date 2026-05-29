@@ -11,6 +11,7 @@ const NOW_PLAYING_STORAGE_KEY = 'matinee.nowPlaying'
 export function useNowPlaying(connection: Ref<PlexConnection>) {
   const item = ref<PlexMediaItem | null>(null)
   const sessionId = ref<string>(crypto.randomUUID())
+  const playRequestId = ref(0)
 
   const media = computed(() => item.value?.media[0])
   const part = computed(() => media.value?.parts[0])
@@ -37,6 +38,7 @@ export function useNowPlaying(connection: Ref<PlexConnection>) {
 
     item.value = nextItem
     sessionId.value = crypto.randomUUID()
+    playRequestId.value += 1
     save()
     return true
   }
@@ -87,6 +89,7 @@ export function useNowPlaying(connection: Ref<PlexConnection>) {
     playbackMode,
     playbackNote,
     play,
+    playRequestId,
     restore,
     save,
     sessionId,
@@ -108,7 +111,7 @@ function getPlaybackNote(item: PlexMediaItem | null) {
   const audioCodec = media.audioCodec
 
   if (container && !['mp4', 'm4v', 'mov'].includes(container.toLowerCase())) {
-    warnings.push(`${container.toUpperCase()} containers often do not direct-play in browsers`)
+    warnings.push(`${container.toUpperCase()} source containers may require Plex transcoding`)
   }
 
   if (videoCodec && !['h264', 'avc1'].includes(videoCodec.toLowerCase())) {

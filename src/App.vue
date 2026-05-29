@@ -7,6 +7,7 @@ import {
   fetchLibraryItems,
   fetchServerInfo,
   fetchTranscodeDecision,
+  makePlexResourceUrl,
   normalizeServerUrl,
   setPlexLogger,
   type DiscoveredPlexServer,
@@ -30,12 +31,27 @@ type SeasonGroup = {
   episodes: PlexMediaItem[]
 }
 
+type PlaybackProgress = {
+  currentTime: number
+  duration: number
+  paused: boolean
+}
+
+type LibraryMediaItem = PlexMediaItem & {
+  libraryKey: string
+  libraryTitle: string
+}
+
+const NEXT_UP_WINDOW_SECONDS = 30
+
 const serverUrl = ref('')
 const token = ref('')
 const serverInfo = ref<PlexServerInfo | null>(null)
 const libraries = ref<PlexLibrarySection[]>([])
 const selectedLibraryKey = ref('')
-const mediaItems = ref<PlexMediaItem[]>([])
+const mediaItems = ref<LibraryMediaItem[]>([])
+const allMediaItems = ref<LibraryMediaItem[]>([])
+const libraryItemsByKey = ref<Record<string, LibraryMediaItem[]>>({})
 const selectedItem = ref<PlexMediaItem | null>(null)
 const selectedShowSeasons = ref<SeasonGroup[]>([])
 const discoveredServers = ref<DiscoveredPlexServer[]>([])
@@ -43,10 +59,14 @@ const query = ref('')
 const isConnecting = ref(false)
 const isDiscovering = ref(false)
 const isLoadingLibrary = ref(false)
+const isLoadingGlobalSearch = ref(false)
 const isLoadingShow = ref(false)
 const error = ref('')
 const playbackDecision = ref<PlexTranscodeDecision | null>(null)
 const floatingPlayer = useFloatingPanel()
+const playbackProgress = ref<PlaybackProgress>({ currentTime: 0, duration: 0, paused: true })
+const nextUpItem = ref<PlexMediaItem | null>(null)
+const seasonGroupsByShowKey = new Map<string, SeasonGroup[]>()
 
 const hasConnection = computed(() => Boolean(serverInfo.value && libraries.value.length))
 const connection = computed<PlexConnection>(() => ({
@@ -61,7 +81,9 @@ const filteredItems = computed(() => {
     return mediaItems.value
   }
 
-  return mediaItems.value.filter((item) => {
+  const sourceItems = allMediaItems.value.length ? allMediaItems.value : mediaItems.value
+
+  return sourceItems.filter((item) => {
     return [item.title, item.year, item.summary].some((value) => value?.toLowerCase().includes(needle))
   })
 })
@@ -71,12 +93,31 @@ const selectedIsPlayable = computed(() =>
 const isSelectedNowPlaying = computed(
   () => Boolean(selectedItem.value && selectedItem.value.ratingKey === nowPlaying.item.value?.ratingKey),
 )
+const selectedMedia = computed(() => selectedItem.value?.media[0])
+const selectedPart = computed(() => selectedMedia.value?.parts[0])
+const selectedThumb = computed(() => makePlexResourceUrl(connection.value, selectedItem.value?.thumb))
+const selectedPlaybackMode = computed<'direct' | 'transcode'>(() =>
+  selectedIsPlayable.value ? 'transcode' : 'direct',
+)
 const isEmbeddedElectronBrowser = computed(() => /Electron\/|Code\//.test(navigator.userAgent))
 const externalBrowserUrl = computed(() => {
   const url = new URL(window.location.href)
   url.hostname = '127.0.0.1'
   return url.toString()
 })
+const nextUpRemainingSeconds = computed(() => {
+  const duration = playbackProgress.value.duration
+  const currentTime = playbackProgress.value.currentTime
+
+  if (!nextUpItem.value || !Number.isFinite(duration) || duration <= 0) {
+    return 0
+  }
+
+  const remaining = Math.ceil(duration - currentTime)
+
+  return remaining > 0 && remaining <= NEXT_UP_WINDOW_SECONDS ? remaining : 0
+})
+const shouldShowNextUp = computed(() => nextUpRemainingSeconds.value > 0)
 
 function addLog(entry: Omit<PlexLogEntry, 'id' | 'timestamp'>) {
   const timestamp = new Date().toLocaleTimeString()
@@ -149,6 +190,9 @@ watch(selectedLibraryKey, async (key) => {
 watch(
   [nowPlaying.item, nowPlaying.playbackMode],
   async () => {
+    playbackProgress.value = { currentTime: 0, duration: 0, paused: true }
+    nextUpItem.value = await getNextUpItem(nowPlaying.item.value)
+
     if (nowPlaying.playbackMode.value === 'transcode') {
       await loadPlaybackDecision()
     }
@@ -158,14 +202,22 @@ watch(
 
 watch(query, () => {
   saveUiState({ query: query.value })
+
+  if (query.value.trim()) {
+    void loadAllLibraries()
+  }
 })
 
 async function connect(preferredLibraryKey = readUiState().selectedLibraryKey) {
   error.value = ''
   isConnecting.value = true
   mediaItems.value = []
+  allMediaItems.value = []
+  libraryItemsByKey.value = {}
   selectedItem.value = null
   selectedShowSeasons.value = []
+  nextUpItem.value = null
+  seasonGroupsByShowKey.clear()
 
   try {
     const [info, sections] = await Promise.all([
@@ -178,6 +230,10 @@ async function connect(preferredLibraryKey = readUiState().selectedLibraryKey) {
     libraries.value = sections
     selectedLibraryKey.value =
       sections.find((section) => section.key === preferredLibraryKey)?.key ?? sections[0]?.key ?? ''
+
+    if (query.value.trim()) {
+      void loadAllLibraries()
+    }
   } catch (err) {
     serverInfo.value = null
     libraries.value = []
@@ -217,25 +273,57 @@ async function loadLibrary(sectionKey: string) {
   isLoadingLibrary.value = true
   selectedItem.value = null
   selectedShowSeasons.value = []
+  nextUpItem.value = null
+  seasonGroupsByShowKey.clear()
 
   try {
-    mediaItems.value = await fetchLibraryItems(connection.value, sectionKey)
-    const savedUiState = readUiState()
-    const savedItem =
-      savedUiState.selectedLibraryKey === sectionKey
-        ? mediaItems.value.find((item) => item.ratingKey === savedUiState.selectedRatingKey)
-        : undefined
-    const nextItem = savedItem ?? mediaItems.value[0]
-
-    if (nextItem) {
-      await selectItem(nextItem)
-    }
+    const section = libraries.value.find((library) => library.key === sectionKey)
+    mediaItems.value = section ? await getLibraryItems(section) : []
   } catch (err) {
     mediaItems.value = []
     error.value = friendlyError(err)
   } finally {
     isLoadingLibrary.value = false
   }
+}
+
+async function loadAllLibraries() {
+  if (!libraries.value.length || isLoadingGlobalSearch.value) {
+    return
+  }
+
+  error.value = ''
+  isLoadingGlobalSearch.value = true
+
+  try {
+    await Promise.all(libraries.value.map((library) => getLibraryItems(library)))
+    allMediaItems.value = libraries.value.flatMap((library) => libraryItemsByKey.value[library.key] ?? [])
+  } catch (err) {
+    error.value = friendlyError(err)
+  } finally {
+    isLoadingGlobalSearch.value = false
+  }
+}
+
+async function getLibraryItems(section: PlexLibrarySection) {
+  const cachedItems = libraryItemsByKey.value[section.key]
+
+  if (cachedItems) {
+    return cachedItems
+  }
+
+  const items = (await fetchLibraryItems(connection.value, section.key)).map((item) => ({
+    ...item,
+    libraryKey: section.key,
+    libraryTitle: section.title,
+  }))
+
+  libraryItemsByKey.value = {
+    ...libraryItemsByKey.value,
+    [section.key]: items,
+  }
+
+  return items
 }
 
 async function selectItem(item: PlexMediaItem) {
@@ -251,17 +339,27 @@ async function selectItem(item: PlexMediaItem) {
   }
 }
 
-function playItem(item: PlexMediaItem) {
+function closeSelectedItem() {
+  selectedItem.value = null
+  selectedShowSeasons.value = []
+  saveUiState({ selectedRatingKey: '' })
+}
+
+async function playItem(item: PlexMediaItem) {
   if (!nowPlaying.play(item)) {
     return
   }
 
+  playbackProgress.value = { currentTime: 0, duration: 0, paused: true }
+  nextUpItem.value = await getNextUpItem(item)
   floatingPlayer.reset()
   playbackDecision.value = null
 }
 
 function stopPlayback() {
   nowPlaying.stop()
+  playbackProgress.value = { currentTime: 0, duration: 0, paused: true }
+  nextUpItem.value = null
   playbackDecision.value = null
 }
 
@@ -285,11 +383,107 @@ async function loadShow(show: PlexMediaItem) {
     if (selectedItem.value?.ratingKey === show.ratingKey) {
       selectedShowSeasons.value = groups
     }
+    seasonGroupsByShowKey.set(show.ratingKey, groups)
   } catch (err) {
     selectedShowSeasons.value = []
     error.value = friendlyError(err)
   } finally {
     isLoadingShow.value = false
+  }
+}
+
+async function getNextUpItem(item: PlexMediaItem | null): Promise<PlexMediaItem | null> {
+  if (!item) {
+    return null
+  }
+
+  if (item.type === 'episode') {
+    const nextEpisode = await getNextEpisode(item)
+
+    if (nextEpisode) {
+      return nextEpisode
+    }
+
+    return getNextLibraryPlayableItem(item.grandparentRatingKey)
+  }
+
+  return getNextLibraryPlayableItem(item.ratingKey)
+}
+
+async function getNextEpisode(episode: PlexMediaItem) {
+  const showKey = episode.grandparentRatingKey
+
+  if (!showKey) {
+    return null
+  }
+
+  const groups = await getSeasonGroups(showKey)
+  const episodes = groups.flatMap((group) => group.episodes)
+  const index = episodes.findIndex((candidate) => candidate.ratingKey === episode.ratingKey)
+
+  return index >= 0 ? episodes[index + 1] ?? null : null
+}
+
+async function getNextLibraryPlayableItem(afterRatingKey?: string) {
+  const startIndex = mediaItems.value.findIndex((item) => item.ratingKey === afterRatingKey)
+
+  if (afterRatingKey && startIndex < 0) {
+    return null
+  }
+
+  for (const item of mediaItems.value.slice(Math.max(startIndex + 1, 0))) {
+    if (item.type === 'show') {
+      const firstEpisode = await getFirstEpisode(item)
+
+      if (firstEpisode) {
+        return firstEpisode
+      }
+
+      continue
+    }
+
+    if (item.type !== 'season') {
+      return item
+    }
+  }
+
+  return null
+}
+
+async function getFirstEpisode(show: PlexMediaItem) {
+  const groups = await getSeasonGroups(show.ratingKey)
+
+  return groups.flatMap((group) => group.episodes)[0] ?? null
+}
+
+async function getSeasonGroups(showKey: string) {
+  const cached = seasonGroupsByShowKey.get(showKey)
+
+  if (cached) {
+    return cached
+  }
+
+  const seasons = await fetchChildren(connection.value, showKey)
+  const groups = await Promise.all(
+    seasons
+      .filter((season) => season.type === 'season')
+      .map(async (season) => ({
+        season,
+        episodes: (await fetchChildren(connection.value, season.ratingKey)).filter(
+          (episode) => episode.type === 'episode',
+        ),
+      })),
+  )
+
+  seasonGroupsByShowKey.set(showKey, groups)
+  return groups
+}
+
+function updatePlaybackProgress(progress: PlaybackProgress) {
+  playbackProgress.value = progress
+
+  if (!progress.paused && nextUpItem.value && shouldShowNextUp.value && nextUpRemainingSeconds.value <= 1) {
+    void playItem(nextUpItem.value)
   }
 }
 
@@ -396,17 +590,26 @@ function friendlyError(err: unknown) {
     :libraries="libraries"
     :selected-library-key="selectedLibraryKey"
     :query="query"
-    :media-items="mediaItems"
     :filtered-items="filteredItems"
     :selected-item="selectedItem"
+    :selected-thumb="selectedThumb"
+    :selected-media="selectedMedia"
+    :selected-part="selectedPart"
     :selected-is-playable="selectedIsPlayable"
     :is-selected-now-playing="isSelectedNowPlaying"
-    :is-loading-library="isLoadingLibrary"
+    :selected-playback-mode="selectedPlaybackMode"
+    :selected-show-seasons="selectedShowSeasons"
+    :is-loading-library="isLoadingLibrary || isLoadingGlobalSearch"
+    :is-loading-show="isLoadingShow"
     :connection="connection"
     :now-playing-item="nowPlaying.item.value"
     :active-player-source="nowPlaying.activePlayerSource.value"
     :now-playing-playback-mode="nowPlaying.playbackMode.value"
     :now-playing-playback-note="nowPlaying.playbackNote.value"
+    :play-request-id="nowPlaying.playRequestId.value"
+    :next-up-item="nextUpItem"
+    :next-up-countdown="nextUpRemainingSeconds"
+    :show-next-up="shouldShowNextUp"
     :is-embedded-browser="isEmbeddedElectronBrowser"
     :external-browser-url="externalBrowserUrl"
     :is-player-full-size="floatingPlayer.isFullSize.value"
@@ -414,12 +617,15 @@ function friendlyError(err: unknown) {
     @select-library="selectedLibraryKey = $event"
     @update-query="query = $event"
     @select-item="selectItem"
+    @close-item="closeSelectedItem"
     @play-item="playItem"
     @player-drag-start="floatingPlayer.startDrag"
     @player-resize-start="floatingPlayer.startResize"
     @player-full-size-toggle="floatingPlayer.toggleFullSize"
     @player-log="addLog"
     @player-media-size="floatingPlayer.fitToMedia"
+    @player-progress="updatePlaybackProgress"
+    @play-next-up="nextUpItem && playItem(nextUpItem)"
     @stop-playback="stopPlayback"
   />
 </template>
