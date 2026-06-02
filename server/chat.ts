@@ -114,9 +114,11 @@ export async function handleChat(request: IncomingMessage, response: ServerRespo
 
   const finalize = async (errorMessage?: string) => {
     if (finished) return
-    finished = true
 
+    // Write the error while the response is still open, then close the gate so
+    // late stdout chunks can't append after we've ended the turn.
     if (errorMessage) writeEvent({ type: 'error', message: errorMessage })
+    finished = true
 
     const content = finalText || streamedText
     if (content || toolLabels.length) {
