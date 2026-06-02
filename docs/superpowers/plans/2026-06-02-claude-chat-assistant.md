@@ -535,7 +535,17 @@ export async function handleChat(request: IncomingMessage, response: ServerRespo
   }
 
   busy = true
-  const state = await loadState(STATE_FILE)
+
+  // Guard the awaited load so a throw can't wedge the busy lock. (A failed spawn
+  // is handled later by child.on('error'), which clears busy via finalize.)
+  let state: ChatState
+  try {
+    state = await loadState(STATE_FILE)
+  } catch (error) {
+    busy = false
+    sendJson(response, 500, { error: error instanceof Error ? error.message : 'Could not load chat state.' })
+    return
+  }
   const isFirstTurn = state.messages.length === 0
 
   response.statusCode = 200
