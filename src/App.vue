@@ -3,8 +3,12 @@ import { computed, onMounted, ref, watch } from 'vue'
 import {
   discoverPlexServers,
   fetchChildren,
+  fetchCollectionChildren,
+  fetchCollections,
+  fetchItemMetadata,
   fetchLibraries,
   fetchLibraryItems,
+  fetchOnDeck,
   fetchServerInfo,
   fetchTranscodeDecision,
   makePlexResourceUrl,
@@ -22,6 +26,7 @@ import ConnectView from './components/ConnectView.vue'
 import LibraryView from './components/LibraryView.vue'
 import { useFloatingPanel } from './composables/useFloatingPanel'
 import { useNowPlaying } from './composables/useNowPlaying'
+import { usePlexProgress } from './composables/usePlexProgress'
 
 const STORAGE_KEY = 'matinee.plexConnection'
 const UI_STORAGE_KEY = 'matinee.uiState'
@@ -42,7 +47,32 @@ type LibraryMediaItem = PlexMediaItem & {
   libraryTitle: string
 }
 
+type SortDirection = 'asc' | 'desc'
+type SortOption = {
+  key: string
+  label: string
+  field: string
+  defaultDir: SortDirection
+}
+
 const NEXT_UP_WINDOW_SECONDS = 30
+
+// Sort fields map to Plex's `sort` query param (field + ':asc'/':desc').
+const LIBRARY_SORTS: SortOption[] = [
+  { key: 'title', label: 'Title', field: 'titleSort', defaultDir: 'asc' },
+  { key: 'added', label: 'Date Added', field: 'addedAt', defaultDir: 'desc' },
+  { key: 'year', label: 'Release Year', field: 'year', defaultDir: 'desc' },
+  { key: 'rating', label: 'Rating', field: 'rating', defaultDir: 'desc' },
+]
+// Inside a collection, "Collection order" (no sort param) keeps Plex's curated
+// order, e.g. Bond films by release date.
+const COLLECTION_ORDER: SortOption = {
+  key: 'collection',
+  label: 'Collection order',
+  field: '',
+  defaultDir: 'asc',
+}
+const ALL_SORTS = [COLLECTION_ORDER, ...LIBRARY_SORTS]
 
 const serverUrl = ref('')
 const token = ref('')
@@ -66,7 +96,32 @@ const playbackDecision = ref<PlexTranscodeDecision | null>(null)
 const floatingPlayer = useFloatingPanel()
 const playbackProgress = ref<PlaybackProgress>({ currentTime: 0, duration: 0, paused: true })
 const nextUpItem = ref<PlexMediaItem | null>(null)
+const onDeck = ref<PlexMediaItem[]>([])
+// Seconds to seek to when the next play attaches: a Plex resume offset, 0 for a
+// fresh start, or the live position when refreshing a stalled transcode stream.
+const playbackStartOffset = ref(0)
+const shuffleShowKey = ref<string | null>(null)
 const seasonGroupsByShowKey = new Map<string, SeasonGroup[]>()
+
+const browseMode = ref<'all' | 'collections'>('all')
+const collections = ref<PlexMediaItem[]>([])
+const activeCollection = ref<PlexMediaItem | null>(null)
+const collectionItems = ref<PlexMediaItem[]>([])
+const isLoadingCollections = ref(false)
+const isLoadingCollectionItems = ref(false)
+const collectionsBySection = new Map<string, PlexMediaItem[]>()
+const collectionItemsByKey = new Map<string, PlexMediaItem[]>()
+
+// Library/search and an open collection keep independent sort selections, so
+// drilling into a collection (which defaults to its curated order) never
+// clobbers the library sort you'll return to. Only the library sort persists.
+const librarySortKey = ref('title')
+const librarySortDir = ref<SortDirection>('asc')
+const collectionSortKey = ref('collection')
+const collectionSortDir = ref<SortDirection>('asc')
+// Minimum grid column width in rem, controlled by the size slider and persisted
+// like the sort selection.
+const gridColumnMin = ref(8.5)
 
 const hasConnection = computed(() => Boolean(serverInfo.value && libraries.value.length))
 const connection = computed<PlexConnection>(() => ({
@@ -74,24 +129,51 @@ const connection = computed<PlexConnection>(() => ({
   token: token.value.trim(),
 }))
 const nowPlaying = useNowPlaying(connection)
-const filteredItems = computed(() => {
+const plexProgress = usePlexProgress(connection)
+const isSearching = computed(() => Boolean(query.value.trim()))
+const inCollection = computed(() => Boolean(activeCollection.value))
+const sortKey = computed(() => (inCollection.value ? collectionSortKey.value : librarySortKey.value))
+const sortDir = computed(() => (inCollection.value ? collectionSortDir.value : librarySortDir.value))
+const sortOptions = computed<SortOption[]>(() => (inCollection.value ? ALL_SORTS : LIBRARY_SORTS))
+const activeSort = computed(() => resolveSort(sortKey.value))
+const canToggleSortDir = computed(() => Boolean(activeSort.value.field))
+// The grid shows, in priority: search results, a drilled-in collection's
+// members, the collection list, or the plain library. Library/collection views
+// are sorted server-side; search results are sorted client-side here so the
+// sort control stays meaningful while searching across libraries.
+const gridItems = computed(() => {
   const needle = query.value.trim().toLowerCase()
 
-  if (!needle) {
-    return mediaItems.value
+  if (needle) {
+    const sourceItems = allMediaItems.value.length ? allMediaItems.value : mediaItems.value
+    const matches = sourceItems.filter((item) =>
+      [item.title, item.year, item.summary].some((value) => value?.toLowerCase().includes(needle)),
+    )
+
+    return sortItemsClient(matches)
   }
 
-  const sourceItems = allMediaItems.value.length ? allMediaItems.value : mediaItems.value
+  if (activeCollection.value) {
+    return collectionItems.value
+  }
 
-  return sourceItems.filter((item) => {
-    return [item.title, item.year, item.summary].some((value) => value?.toLowerCase().includes(needle))
-  })
+  if (browseMode.value === 'collections') {
+    return collections.value
+  }
+
+  return mediaItems.value
 })
+const showSortControl = computed(
+  () => isSearching.value || Boolean(activeCollection.value) || browseMode.value === 'all',
+)
 const selectedIsPlayable = computed(() =>
   Boolean(selectedItem.value && !['show', 'season'].includes(selectedItem.value.type)),
 )
 const isSelectedNowPlaying = computed(
   () => Boolean(selectedItem.value && selectedItem.value.ratingKey === nowPlaying.item.value?.ratingKey),
+)
+const isSelectedShuffling = computed(
+  () => Boolean(selectedItem.value && shuffleShowKey.value === selectedItem.value.ratingKey),
 )
 const selectedMedia = computed(() => selectedItem.value?.media[0])
 const selectedPart = computed(() => selectedMedia.value?.parts[0])
@@ -160,6 +242,16 @@ onMounted(() => {
   const savedUiState = readUiState()
   query.value = savedUiState.query ?? ''
 
+  // Only library sorts persist; a saved collection-order key would be invalid here.
+  if (savedUiState.sortKey && LIBRARY_SORTS.some((option) => option.key === savedUiState.sortKey)) {
+    librarySortKey.value = savedUiState.sortKey
+    librarySortDir.value = savedUiState.sortDir === 'desc' ? 'desc' : 'asc'
+  }
+
+  if (typeof savedUiState.gridSize === 'number') {
+    gridColumnMin.value = savedUiState.gridSize
+  }
+
   if (!saved) {
     void scanNetwork()
     return
@@ -183,6 +275,7 @@ watch(selectedLibraryKey, async (key) => {
       selectedLibraryKey: key,
       selectedRatingKey: readUiState().selectedLibraryKey === key ? readUiState().selectedRatingKey : '',
     })
+    void loadOnDeck()
     await loadLibrary(key)
   }
 })
@@ -190,6 +283,15 @@ watch(selectedLibraryKey, async (key) => {
 watch(
   [nowPlaying.item, nowPlaying.playbackMode],
   async () => {
+    // The now-playing item just changed (or cleared). Finalize the item that was
+    // playing with a `stopped` timeline so Plex pins its resume offset, then
+    // refresh that item and On Deck to reflect it.
+    const stoppedRatingKey = plexProgress.reportStop()
+
+    if (stoppedRatingKey) {
+      void refreshItemProgress(stoppedRatingKey).then(loadOnDeck)
+    }
+
     playbackProgress.value = { currentTime: 0, duration: 0, paused: true }
     nextUpItem.value = await getNextUpItem(nowPlaying.item.value)
 
@@ -218,6 +320,9 @@ async function connect(preferredLibraryKey = readUiState().selectedLibraryKey) {
   selectedShowSeasons.value = []
   nextUpItem.value = null
   seasonGroupsByShowKey.clear()
+  collectionsBySection.clear()
+  collectionItemsByKey.clear()
+  resetBrowseState()
 
   try {
     const [info, sections] = await Promise.all([
@@ -275,10 +380,11 @@ async function loadLibrary(sectionKey: string) {
   selectedShowSeasons.value = []
   nextUpItem.value = null
   seasonGroupsByShowKey.clear()
+  resetBrowseState()
 
   try {
     const section = libraries.value.find((library) => library.key === sectionKey)
-    mediaItems.value = section ? await getLibraryItems(section) : []
+    mediaItems.value = section ? await getLibraryItems(section, sortParam()) : []
   } catch (err) {
     mediaItems.value = []
     error.value = friendlyError(err)
@@ -296,8 +402,12 @@ async function loadAllLibraries() {
   isLoadingGlobalSearch.value = true
 
   try {
+    // Cross-library search uses Plex's default order (no sort param); the grid
+    // applies the chosen sort client-side over the merged results.
     await Promise.all(libraries.value.map((library) => getLibraryItems(library)))
-    allMediaItems.value = libraries.value.flatMap((library) => libraryItemsByKey.value[library.key] ?? [])
+    allMediaItems.value = libraries.value.flatMap(
+      (library) => libraryItemsByKey.value[libraryCacheKey(library.key, '')] ?? [],
+    )
   } catch (err) {
     error.value = friendlyError(err)
   } finally {
@@ -305,14 +415,19 @@ async function loadAllLibraries() {
   }
 }
 
-async function getLibraryItems(section: PlexLibrarySection) {
-  const cachedItems = libraryItemsByKey.value[section.key]
+function libraryCacheKey(sectionKey: string, sort: string) {
+  return `${sectionKey}|${sort}`
+}
+
+async function getLibraryItems(section: PlexLibrarySection, sort = '') {
+  const cacheKey = libraryCacheKey(section.key, sort)
+  const cachedItems = libraryItemsByKey.value[cacheKey]
 
   if (cachedItems) {
     return cachedItems
   }
 
-  const items = (await fetchLibraryItems(connection.value, section.key)).map((item) => ({
+  const items = (await fetchLibraryItems(connection.value, section.key, sort)).map((item) => ({
     ...item,
     libraryKey: section.key,
     libraryTitle: section.title,
@@ -320,10 +435,218 @@ async function getLibraryItems(section: PlexLibrarySection) {
 
   libraryItemsByKey.value = {
     ...libraryItemsByKey.value,
-    [section.key]: items,
+    [cacheKey]: items,
   }
 
   return items
+}
+
+function resolveSort(key: string): SortOption {
+  return ALL_SORTS.find((option) => option.key === key) ?? LIBRARY_SORTS[0]
+}
+
+function sortParam() {
+  const option = activeSort.value
+  return option.field ? `${option.field}:${sortDir.value}` : ''
+}
+
+function sortItemsClient(items: PlexMediaItem[]) {
+  const option = activeSort.value
+
+  if (!option.field) {
+    return items
+  }
+
+  const direction = sortDir.value === 'desc' ? -1 : 1
+
+  return [...items].sort((a, b) => compareBySort(a, b, option) * direction)
+}
+
+function compareBySort(a: PlexMediaItem, b: PlexMediaItem, option: SortOption) {
+  if (option.key === 'title') {
+    return a.title.localeCompare(b.title)
+  }
+
+  return sortNumber(a, option) - sortNumber(b, option)
+}
+
+function sortNumber(item: PlexMediaItem, option: SortOption) {
+  const value =
+    option.key === 'added' ? item.addedAt : option.key === 'year' ? item.year : item.rating
+
+  return Number(value) || 0
+}
+
+function setBrowseMode(mode: 'all' | 'collections') {
+  exitCollection()
+
+  if (browseMode.value === mode) {
+    return
+  }
+
+  browseMode.value = mode
+
+  if (mode === 'collections') {
+    void loadCollections()
+  }
+}
+
+async function loadCollections() {
+  const sectionKey = selectedLibraryKey.value
+
+  if (!sectionKey) {
+    return
+  }
+
+  isLoadingCollections.value = true
+  error.value = ''
+
+  try {
+    collections.value = await getCollections(sectionKey)
+  } catch (err) {
+    collections.value = []
+    error.value = friendlyError(err)
+  } finally {
+    isLoadingCollections.value = false
+  }
+}
+
+async function getCollections(sectionKey: string) {
+  const cached = collectionsBySection.get(sectionKey)
+
+  if (cached) {
+    return cached
+  }
+
+  const items = await fetchCollections(connection.value, sectionKey)
+  collectionsBySection.set(sectionKey, items)
+  return items
+}
+
+async function openCollection(collection: PlexMediaItem) {
+  // Default a freshly opened collection to its curated order.
+  collectionSortKey.value = 'collection'
+  collectionSortDir.value = 'asc'
+  activeCollection.value = collection
+  isLoadingCollectionItems.value = true
+  error.value = ''
+
+  try {
+    collectionItems.value = await getCollectionItems(collection.ratingKey, sortParam())
+  } catch (err) {
+    collectionItems.value = []
+    error.value = friendlyError(err)
+  } finally {
+    isLoadingCollectionItems.value = false
+  }
+}
+
+async function getCollectionItems(ratingKey: string, sort: string) {
+  const cacheKey = `${ratingKey}|${sort}`
+  const cached = collectionItemsByKey.get(cacheKey)
+
+  if (cached) {
+    return cached
+  }
+
+  const items = await fetchCollectionChildren(connection.value, ratingKey, sort)
+  collectionItemsByKey.set(cacheKey, items)
+  return items
+}
+
+// Leave a drilled-in collection, returning to the collection list. The library
+// sort is held separately, so there's nothing to restore here.
+function exitCollection() {
+  if (!activeCollection.value) {
+    return
+  }
+
+  activeCollection.value = null
+  collectionItems.value = []
+}
+
+function resetBrowseState() {
+  browseMode.value = 'all'
+  activeCollection.value = null
+  collections.value = []
+  collectionItems.value = []
+  collectionSortKey.value = 'collection'
+  collectionSortDir.value = 'asc'
+}
+
+function updateSort(key: string) {
+  const option = resolveSort(key)
+
+  if (inCollection.value) {
+    collectionSortKey.value = option.key
+    collectionSortDir.value = option.defaultDir
+  } else {
+    librarySortKey.value = option.key
+    librarySortDir.value = option.defaultDir
+    persistLibrarySort()
+  }
+
+  void applySortChange()
+}
+
+function toggleSortDir() {
+  if (!activeSort.value.field) {
+    return
+  }
+
+  if (inCollection.value) {
+    collectionSortDir.value = collectionSortDir.value === 'asc' ? 'desc' : 'asc'
+  } else {
+    librarySortDir.value = librarySortDir.value === 'asc' ? 'desc' : 'asc'
+    persistLibrarySort()
+  }
+
+  void applySortChange()
+}
+
+function persistLibrarySort() {
+  saveUiState({ sortKey: librarySortKey.value, sortDir: librarySortDir.value })
+}
+
+function updateGridSize(value: number) {
+  gridColumnMin.value = value
+  saveUiState({ gridSize: value })
+}
+
+async function applySortChange() {
+  // Search results re-sort reactively via gridItems; only server-backed views
+  // need a refetch.
+  if (isSearching.value) {
+    return
+  }
+
+  if (activeCollection.value) {
+    isLoadingCollectionItems.value = true
+
+    try {
+      collectionItems.value = await getCollectionItems(activeCollection.value.ratingKey, sortParam())
+    } finally {
+      isLoadingCollectionItems.value = false
+    }
+
+    return
+  }
+
+  if (browseMode.value === 'all') {
+    const section = libraries.value.find((library) => library.key === selectedLibraryKey.value)
+
+    if (!section) {
+      return
+    }
+
+    isLoadingLibrary.value = true
+
+    try {
+      mediaItems.value = await getLibraryItems(section, sortParam())
+    } finally {
+      isLoadingLibrary.value = false
+    }
+  }
 }
 
 async function selectItem(item: PlexMediaItem) {
@@ -345,22 +668,64 @@ function closeSelectedItem() {
   saveUiState({ selectedRatingKey: '' })
 }
 
-async function playItem(item: PlexMediaItem) {
+async function playItem(item: PlexMediaItem, resume: boolean = shouldAutoResume(item)) {
   if (!nowPlaying.play(item)) {
     return
   }
 
+  // Seed the player's start position from Plex's resume offset (or 0 for a fresh
+  // start). The player consumes this when it attaches the new stream.
+  playbackStartOffset.value = resume ? resumeSeconds(item) : 0
   playbackProgress.value = { currentTime: 0, duration: 0, paused: true }
   nextUpItem.value = await getNextUpItem(item)
   floatingPlayer.reset()
   playbackDecision.value = null
 }
 
+// Playing a specific item by hand exits shuffle; auto-advance keeps it on. An
+// explicit `resume` overrides the default (used by the Resume/Restart choice).
+function playItemManual(item: PlexMediaItem, resume?: boolean) {
+  shuffleShowKey.value = null
+  void playItem(item, resume)
+}
+
+async function shuffleShow(show: PlexMediaItem) {
+  const groups = await getSeasonGroups(show.ratingKey)
+  const episodes = groups.flatMap((group) => group.episodes)
+
+  if (!episodes.length) {
+    return
+  }
+
+  shuffleShowKey.value = show.ratingKey
+  void playItem(pickRandomEpisode(episodes))
+}
+
 function stopPlayback() {
+  // Clearing the now-playing item triggers the watcher above, which finalizes the
+  // stopped item's timeline and refreshes its progress.
   nowPlaying.stop()
   playbackProgress.value = { currentTime: 0, duration: 0, paused: true }
+  playbackStartOffset.value = 0
   nextUpItem.value = null
+  shuffleShowKey.value = null
   playbackDecision.value = null
+}
+
+function restartPlaybackStream(reason: string) {
+  // Resume the refreshed stream from the live position, not the original offset.
+  playbackStartOffset.value = playbackProgress.value.currentTime
+
+  if (!nowPlaying.refreshSession()) {
+    return
+  }
+
+  playbackDecision.value = null
+  addLog({
+    level: 'info',
+    message: 'Restarted Plex playback stream',
+    detail: `Reason: ${reason}`,
+  })
 }
 
 async function loadShow(show: PlexMediaItem) {
@@ -397,6 +762,10 @@ async function getNextUpItem(item: PlexMediaItem | null): Promise<PlexMediaItem 
     return null
   }
 
+  if (item.type === 'episode' && shuffleShowKey.value && item.grandparentRatingKey === shuffleShowKey.value) {
+    return getRandomEpisode(shuffleShowKey.value, item.ratingKey)
+  }
+
   if (item.type === 'episode') {
     const nextEpisode = await getNextEpisode(item)
 
@@ -408,6 +777,23 @@ async function getNextUpItem(item: PlexMediaItem | null): Promise<PlexMediaItem 
   }
 
   return getNextLibraryPlayableItem(item.ratingKey)
+}
+
+async function getRandomEpisode(showKey: string, excludeRatingKey?: string) {
+  const groups = await getSeasonGroups(showKey)
+  const episodes = groups.flatMap((group) => group.episodes)
+
+  return episodes.length ? pickRandomEpisode(episodes, excludeRatingKey) : null
+}
+
+function pickRandomEpisode(episodes: PlexMediaItem[], excludeRatingKey?: string) {
+  // Avoid an immediate repeat unless the show only has one episode.
+  const pool =
+    episodes.length > 1 && excludeRatingKey
+      ? episodes.filter((episode) => episode.ratingKey !== excludeRatingKey)
+      : episodes
+
+  return pool[Math.floor(Math.random() * pool.length)]
 }
 
 async function getNextEpisode(episode: PlexMediaItem) {
@@ -479,8 +865,147 @@ async function getSeasonGroups(showKey: string) {
   return groups
 }
 
+const RESUME_PROMPT_THRESHOLD_SECONDS = 60
+
+function resumeSeconds(item: PlexMediaItem) {
+  return (Number(item.viewOffset) || 0) / 1000
+}
+
+function isItemWatched(item: PlexMediaItem) {
+  if (item.type === 'show' || item.type === 'season') {
+    const leaf = Number(item.leafCount) || 0
+    const viewed = Number(item.viewedLeafCount) || 0
+
+    return leaf > 0 && viewed >= leaf
+  }
+
+  return (Number(item.viewCount) || 0) > 0
+}
+
+// Default resume behavior when a play isn't an explicit Resume/Restart choice:
+// pick up where you left off only if there's a meaningful offset and the item
+// isn't already watched.
+function shouldAutoResume(item: PlexMediaItem) {
+  return resumeSeconds(item) > RESUME_PROMPT_THRESHOLD_SECONDS && !isItemWatched(item)
+}
+
+// Copy refreshed progress fields onto an in-memory copy of an item so resume
+// bars and watched badges update without reloading the whole library.
+function applyProgressFields(target: PlexMediaItem, source: PlexMediaItem) {
+  target.viewOffset = source.viewOffset
+  target.viewCount = source.viewCount
+  target.lastViewedAt = source.lastViewedAt
+  target.leafCount = source.leafCount
+  target.viewedLeafCount = source.viewedLeafCount
+}
+
+function patchItemProgress(source: PlexMediaItem) {
+  const visit = (item: PlexMediaItem) => {
+    if (item.ratingKey === source.ratingKey) {
+      applyProgressFields(item, source)
+    }
+  }
+
+  mediaItems.value.forEach(visit)
+  allMediaItems.value.forEach(visit)
+  collectionItems.value.forEach(visit)
+  onDeck.value.forEach(visit)
+  Object.values(libraryItemsByKey.value).forEach((items) => items.forEach(visit))
+  collectionItemsByKey.forEach((items) => items.forEach(visit))
+
+  if (selectedItem.value) {
+    visit(selectedItem.value)
+  }
+
+  const visitGroups = (groups: SeasonGroup[]) =>
+    groups.forEach((group) => {
+      visit(group.season)
+      group.episodes.forEach(visit)
+    })
+
+  visitGroups(selectedShowSeasons.value)
+  seasonGroupsByShowKey.forEach(visitGroups)
+}
+
+async function refreshItemProgress(ratingKey: string | null) {
+  if (!ratingKey) {
+    return
+  }
+
+  try {
+    const fresh = await fetchItemMetadata(connection.value, ratingKey)
+
+    if (fresh) {
+      patchItemProgress(fresh)
+    }
+  } catch {
+    // Best-effort; stale progress simply lingers until the next refresh.
+  }
+}
+
+async function loadOnDeck() {
+  const sectionKey = selectedLibraryKey.value
+
+  if (!serverInfo.value || !sectionKey) {
+    onDeck.value = []
+    return
+  }
+
+  try {
+    onDeck.value = await fetchOnDeck(connection.value, sectionKey)
+  } catch {
+    onDeck.value = []
+  }
+}
+
+async function markItemWatched(item: PlexMediaItem) {
+  try {
+    await plexProgress.markWatched(item)
+  } catch {
+    return
+  }
+
+  await afterProgressMutation(item)
+}
+
+async function markItemUnwatched(item: PlexMediaItem) {
+  try {
+    await plexProgress.markUnwatched(item)
+  } catch {
+    return
+  }
+
+  await afterProgressMutation(item)
+}
+
+async function clearItemResume(item: PlexMediaItem) {
+  try {
+    await plexProgress.clearResume(item)
+  } catch {
+    return
+  }
+
+  await afterProgressMutation(item)
+}
+
+async function afterProgressMutation(item: PlexMediaItem) {
+  // A show's episode badges live behind its children, so reload them when the
+  // show's watched state changes and its detail view is open.
+  if (item.type === 'show') {
+    seasonGroupsByShowKey.delete(item.ratingKey)
+
+    if (selectedItem.value?.ratingKey === item.ratingKey) {
+      await loadShow(item)
+    }
+  }
+
+  await refreshItemProgress(item.ratingKey)
+  await loadOnDeck()
+}
+
 function updatePlaybackProgress(progress: PlaybackProgress) {
   playbackProgress.value = progress
+  plexProgress.report(nowPlaying.item.value, progress)
 
   if (!progress.paused && nextUpItem.value && shouldShowNextUp.value && nextUpRemainingSeconds.value <= 1) {
     void playItem(nextUpItem.value)
@@ -547,6 +1072,9 @@ function readUiState() {
       selectedLibraryKey?: string
       selectedRatingKey?: string
       query?: string
+      sortKey?: string
+      sortDir?: SortDirection
+      gridSize?: number
     }
   } catch {
     return {}
@@ -590,16 +1118,26 @@ function friendlyError(err: unknown) {
     :libraries="libraries"
     :selected-library-key="selectedLibraryKey"
     :query="query"
-    :filtered-items="filteredItems"
+    :filtered-items="gridItems"
+    :browse-mode="browseMode"
+    :active-collection="activeCollection"
+    :sort-options="sortOptions"
+    :sort-key="sortKey"
+    :sort-dir="sortDir"
+    :can-toggle-sort-dir="canToggleSortDir"
+    :show-sort-control="showSortControl"
+    :grid-column-min="gridColumnMin"
+    :is-searching="isSearching"
     :selected-item="selectedItem"
     :selected-thumb="selectedThumb"
     :selected-media="selectedMedia"
     :selected-part="selectedPart"
     :selected-is-playable="selectedIsPlayable"
     :is-selected-now-playing="isSelectedNowPlaying"
+    :is-selected-shuffling="isSelectedShuffling"
     :selected-playback-mode="selectedPlaybackMode"
     :selected-show-seasons="selectedShowSeasons"
-    :is-loading-library="isLoadingLibrary || isLoadingGlobalSearch"
+    :is-loading-library="isLoadingLibrary || isLoadingGlobalSearch || isLoadingCollections || isLoadingCollectionItems"
     :is-loading-show="isLoadingShow"
     :connection="connection"
     :now-playing-item="nowPlaying.item.value"
@@ -607,6 +1145,8 @@ function friendlyError(err: unknown) {
     :now-playing-playback-mode="nowPlaying.playbackMode.value"
     :now-playing-playback-note="nowPlaying.playbackNote.value"
     :play-request-id="nowPlaying.playRequestId.value"
+    :start-offset-seconds="playbackStartOffset"
+    :on-deck-items="onDeck"
     :next-up-item="nextUpItem"
     :next-up-countdown="nextUpRemainingSeconds"
     :show-next-up="shouldShowNextUp"
@@ -616,9 +1156,19 @@ function friendlyError(err: unknown) {
     :player-style="floatingPlayer.style.value"
     @select-library="selectedLibraryKey = $event"
     @update-query="query = $event"
+    @update-browse-mode="setBrowseMode"
+    @open-collection="openCollection"
+    @close-collection="exitCollection"
+    @update-sort="updateSort"
+    @toggle-sort-dir="toggleSortDir"
+    @update-grid-size="updateGridSize"
     @select-item="selectItem"
     @close-item="closeSelectedItem"
-    @play-item="playItem"
+    @play-item="playItemManual"
+    @mark-watched="markItemWatched"
+    @mark-unwatched="markItemUnwatched"
+    @clear-resume="clearItemResume"
+    @shuffle="shuffleShow"
     @player-drag-start="floatingPlayer.startDrag"
     @player-resize-start="floatingPlayer.startResize"
     @player-full-size-toggle="floatingPlayer.toggleFullSize"
@@ -626,6 +1176,7 @@ function friendlyError(err: unknown) {
     @player-media-size="floatingPlayer.fitToMedia"
     @player-progress="updatePlaybackProgress"
     @play-next-up="nextUpItem && playItem(nextUpItem)"
+    @restart-stream="restartPlaybackStream"
     @stop-playback="stopPlayback"
   />
 </template>

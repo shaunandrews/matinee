@@ -29,6 +29,7 @@ const props = defineProps<{
   title?: string
   playbackNote: string
   playRequestId: number
+  startOffsetSeconds: number
   nextUpTitle: string
   nextUpCountdown: number
   showNextUp: boolean
@@ -42,6 +43,7 @@ const emit = defineEmits<{
   mediaSize: [size: { width: number; height: number }]
   progress: [progress: { currentTime: number; duration: number; paused: boolean }]
   playNextUp: []
+  restartStream: [reason: string]
 }>()
 
 const videoElement = ref<HTMLVideoElement | null>(null)
@@ -51,11 +53,30 @@ const canUsePictureInPicture = ref(false)
 const isPictureInPicture = ref(false)
 const shouldShowPlayer = computed(() => Boolean(props.source && props.itemType !== 'show'))
 
+// Plex's on-demand transcoder occasionally 404s a not-yet-ready segment. hls.js
+// retries internally, but a stall that outlasts its budget escalates to a fatal
+// error. Recover from those instead of crashing, capping consecutive attempts so
+// a genuinely dead stream still surfaces an error. The counter resets whenever a
+// fragment buffers successfully, so normal playback always has a fresh budget.
+const MAX_CONSECUTIVE_RECOVERIES = 6
+const RECOVERY_DELAY_MS = 1500
+const HLS_FRAGMENT_RETRY_COUNT = 12
+const HLS_FRAGMENT_RETRY_DELAY_MS = 2000
+const STALE_TRANSCODE_IDLE_MS = 30000
+const STALE_TRANSCODE_RESTART_DELAY_MS = 8000
+const PLAYBACK_WATCHDOG_INTERVAL_MS = 5000
+
 let hls: Hls | null = null
 let attachedKey = ''
 let restoredKey = ''
 let playbackPipeline: PlaybackPipeline = 'none'
 let nativeHlsFallbackAttempted = false
+let consecutiveRecoveries = 0
+let recoveryTimer: ReturnType<typeof setTimeout> | null = null
+let lastPlaybackProgressAt = Date.now()
+let lastWatchdogCurrentTime = 0
+let staleTranscodeRestartTimer: ReturnType<typeof setTimeout> | null = null
+let playbackWatchdogTimer: ReturnType<typeof setInterval> | null = null
 
 watch(
   () => [props.source, props.mode, props.itemKey, props.playRequestId] as const,
@@ -110,15 +131,13 @@ async function attachPlayer() {
   syncPictureInPictureState()
 
   if (props.mode === 'transcode') {
-    if (Hls.isSupported()) {
-      attachHlsJsPlayer(shouldAutoplay)
+    if (canPlayNativeHls(video)) {
+      attachNativeHlsPlayer(shouldAutoplay)
       return
     }
 
-    if (canPlayNativeHls(video)) {
-      playbackPipeline = 'native-hls'
-      video.src = props.source
-      restorePlaybackPosition(shouldAutoplay)
+    if (Hls.isSupported()) {
+      attachHlsJsPlayer(shouldAutoplay)
       return
     }
 
@@ -128,6 +147,25 @@ async function attachPlayer() {
 
   playbackPipeline = 'direct'
   video.src = props.source
+  startPlaybackWatchdog()
+  restorePlaybackPosition(shouldAutoplay)
+}
+
+function attachNativeHlsPlayer(shouldAutoplay: boolean) {
+  const video = videoElement.value
+
+  if (!video) {
+    return
+  }
+
+  playbackPipeline = 'native-hls'
+  video.src = props.source
+  startPlaybackWatchdog()
+  emit('log', {
+    level: 'info',
+    message: 'Using native HLS playback',
+    detail: JSON.stringify(getMediaSupportSnapshot(), null, 2),
+  })
   restorePlaybackPosition(shouldAutoplay)
 }
 
@@ -139,12 +177,20 @@ function attachHlsJsPlayer(shouldAutoplay: boolean) {
   }
 
   playbackPipeline = 'hls-js'
+  consecutiveRecoveries = 0
+  clearRecoveryTimer()
+  startPlaybackWatchdog()
   hls?.destroy()
   hls = new Hls({
     enableWorker: true,
     lowLatencyMode: false,
     debug: false,
     defaultAudioCodec: 'mp4a.40.2',
+    maxBufferLength: 30,
+    maxMaxBufferLength: 60,
+    fragLoadingMaxRetry: HLS_FRAGMENT_RETRY_COUNT,
+    fragLoadingRetryDelay: HLS_FRAGMENT_RETRY_DELAY_MS,
+    fragLoadingMaxRetryTimeout: 30000,
   })
 
   emit('log', {
@@ -167,6 +213,11 @@ function attachHlsJsPlayer(shouldAutoplay: boolean) {
         .join(', ') || 'not advertised'}`,
     })
     restorePlaybackPosition(shouldAutoplay)
+  })
+  hls.on(Hls.Events.FRAG_BUFFERED, () => {
+    // A fragment played through: the stream is healthy again, so give any future
+    // stall a full recovery budget rather than counting toward an old failure.
+    consecutiveRecoveries = 0
   })
   hls.on(Hls.Events.FRAG_PARSING_INIT_SEGMENT, (_event, data) => {
     const tracks = (data as unknown as { tracks?: Record<string, Record<string, unknown>> }).tracks ?? {}
@@ -198,14 +249,18 @@ function attachHlsJsPlayer(shouldAutoplay: boolean) {
     const networkUrl = data.networkDetails?.url ? `\nURL: ${data.networkDetails.url}` : ''
     const fatal = data.fatal ? ' Fatal error.' : ''
 
-    if (data.fatal) {
+    const recovery = data.fatal ? planRecovery(data.type) : null
+
+    if (data.fatal && !recovery) {
       videoError.value = `HLS playback failed while ${data.type}: ${data.details}${status}.${reason}${fatal}${responseText}`
     }
 
     emit('log', {
-      level: data.fatal ? 'error' : 'info',
+      level: data.fatal && !recovery ? 'error' : 'info',
       message: data.fatal
-        ? `HLS ${data.type}: ${data.details}`
+        ? recovery
+          ? `HLS recovering ${data.type}: ${data.details} (attempt ${consecutiveRecoveries}/${MAX_CONSECUTIVE_RECOVERIES} via ${recovery.action})`
+          : `HLS ${data.type}: ${data.details}`
         : `HLS recovered ${data.type}: ${data.details}`,
       detail: [
         `Fatal: ${data.fatal}`,
@@ -219,8 +274,149 @@ function attachHlsJsPlayer(shouldAutoplay: boolean) {
         .filter(Boolean)
         .join('\n'),
     })
+
+    recovery?.run()
   })
   hls.attachMedia(video)
+}
+
+// Decide how to recover a fatal hls.js error, or null when we've exhausted the
+// budget and should let the error surface. Increments the attempt counter so the
+// log can report progress and the cap is enforced.
+function planRecovery(type: string): { action: string; run: () => void } | null {
+  if (consecutiveRecoveries >= MAX_CONSECUTIVE_RECOVERIES) {
+    return null
+  }
+
+  if (type === Hls.ErrorTypes.NETWORK_ERROR) {
+    consecutiveRecoveries += 1
+    // Wait a beat before reloading so the transcoder can produce the segment
+    // that 404'd, then resume from the current position.
+    return {
+      action: 'startLoad',
+      run: () => scheduleRecovery(() => hls?.startLoad()),
+    }
+  }
+
+  if (type === Hls.ErrorTypes.MEDIA_ERROR) {
+    consecutiveRecoveries += 1
+    return { action: 'recoverMediaError', run: () => hls?.recoverMediaError() }
+  }
+
+  return null
+}
+
+function scheduleRecovery(action: () => void) {
+  clearRecoveryTimer()
+  recoveryTimer = setTimeout(() => {
+    recoveryTimer = null
+    action()
+  }, RECOVERY_DELAY_MS)
+}
+
+function clearRecoveryTimer() {
+  if (recoveryTimer !== null) {
+    clearTimeout(recoveryTimer)
+    recoveryTimer = null
+  }
+}
+
+function onPlaybackAdvanced() {
+  lastPlaybackProgressAt = Date.now()
+  lastWatchdogCurrentTime = videoElement.value?.currentTime ?? lastWatchdogCurrentTime
+  clearStaleTranscodeRestartTimer()
+  savePlaybackSnapshot()
+  emitProgress()
+}
+
+function onPlaybackStalled() {
+  scheduleStaleTranscodeRestart('media-event')
+}
+
+function startPlaybackWatchdog() {
+  clearPlaybackWatchdog()
+  lastPlaybackProgressAt = Date.now()
+  lastWatchdogCurrentTime = videoElement.value?.currentTime ?? 0
+
+  playbackWatchdogTimer = setInterval(() => {
+    const video = videoElement.value
+
+    if (!video || props.mode !== 'transcode') {
+      return
+    }
+
+    if (video.paused || video.ended || video.currentTime < 1) {
+      lastPlaybackProgressAt = Date.now()
+      lastWatchdogCurrentTime = video.currentTime
+      clearStaleTranscodeRestartTimer()
+      return
+    }
+
+    if (Math.abs(video.currentTime - lastWatchdogCurrentTime) >= 0.25) {
+      lastPlaybackProgressAt = Date.now()
+      lastWatchdogCurrentTime = video.currentTime
+      return
+    }
+
+    scheduleStaleTranscodeRestart('watchdog')
+  }, PLAYBACK_WATCHDOG_INTERVAL_MS)
+}
+
+function clearPlaybackWatchdog() {
+  if (playbackWatchdogTimer !== null) {
+    clearInterval(playbackWatchdogTimer)
+    playbackWatchdogTimer = null
+  }
+}
+
+function scheduleStaleTranscodeRestart(trigger: 'media-event' | 'watchdog') {
+  const video = videoElement.value
+
+  if (
+    props.mode !== 'transcode' ||
+    !video ||
+    video.paused ||
+    video.currentTime < 1 ||
+    Date.now() - lastPlaybackProgressAt < STALE_TRANSCODE_IDLE_MS ||
+    staleTranscodeRestartTimer !== null
+  ) {
+    return
+  }
+
+  staleTranscodeRestartTimer = setTimeout(() => {
+    staleTranscodeRestartTimer = null
+
+    if (
+      !videoElement.value ||
+      videoElement.value.paused ||
+      Date.now() - lastPlaybackProgressAt < STALE_TRANSCODE_IDLE_MS
+    ) {
+      return
+    }
+
+    savePlaybackSnapshot()
+    videoError.value = 'Refreshing the Plex stream after a stalled transcode session.'
+    emit('log', {
+      level: 'info',
+      message: 'Refreshing stale Plex transcode session',
+      detail: [
+        `Mode: ${props.mode}`,
+        `Pipeline: ${playbackPipeline}`,
+        `Trigger: ${trigger}`,
+        `Idle: ${Math.round((Date.now() - lastPlaybackProgressAt) / 1000)}s`,
+        `Current time: ${videoElement.value.currentTime.toFixed(1)}s`,
+        `Source: ${props.source}`,
+      ].join('\n'),
+    })
+    emit('restartStream', 'stale-transcode-session')
+  }, STALE_TRANSCODE_RESTART_DELAY_MS)
+}
+
+function clearStaleTranscodeRestartTimer() {
+  if (staleTranscodeRestartTimer !== null) {
+    clearTimeout(staleTranscodeRestartTimer)
+    staleTranscodeRestartTimer = null
+  }
 }
 
 function canPlayNativeHls(video: HTMLVideoElement) {
@@ -379,6 +575,10 @@ function canUseWebkitPictureInPicture(video: PictureInPictureVideo) {
 }
 
 function destroyPlayer() {
+  clearRecoveryTimer()
+  clearStaleTranscodeRestartTimer()
+  clearPlaybackWatchdog()
+
   if (hls) {
     hls.destroy()
     hls = null
@@ -419,16 +619,28 @@ function savePlaybackSnapshot() {
 
 function restorePlaybackPosition(shouldAutoplay = false) {
   const video = videoElement.value
-  const state = readPlaybackState()
   const key = `${props.itemKey}:${props.source}`
 
   if (!video || restoredKey === key) {
     return
   }
 
+  // A fresh play (playRequestId > 0) carries an authoritative start position from
+  // the app: a Plex resume offset, 0 for "start over", or the live position when a
+  // stalled transcode restarts. A restore (playRequestId 0, e.g. a page reload)
+  // falls back to the local crash-recovery snapshot.
+  const isFreshPlay = props.playRequestId > 0
+  const state = isFreshPlay ? null : readPlaybackState()
+
   const restore = () => {
-    if (state?.itemKey === props.itemKey && state.currentTime > 1 && Number.isFinite(video.duration)) {
-      video.currentTime = Math.min(state.currentTime, Math.max(video.duration - 2, 0))
+    const target = isFreshPlay
+      ? props.startOffsetSeconds
+      : state?.itemKey === props.itemKey
+        ? state.currentTime
+        : 0
+
+    if (target > 1 && Number.isFinite(video.duration)) {
+      video.currentTime = Math.min(target, Math.max(video.duration - 2, 0))
     }
 
     if (shouldAutoplay || (state?.itemKey === props.itemKey && !state.paused)) {
@@ -497,8 +709,11 @@ function getMediaSupportSnapshot() {
       @leavepictureinpicture="syncPictureInPictureState"
       @loadedmetadata="onLoadedMetadata"
       @pause="savePlaybackSnapshot(); emitProgress()"
-      @play="emitProgress"
-      @timeupdate="savePlaybackSnapshot(); emitProgress()"
+      @play="onPlaybackAdvanced"
+      @playing="onPlaybackAdvanced"
+      @stalled="onPlaybackStalled"
+      @timeupdate="onPlaybackAdvanced"
+      @waiting="onPlaybackStalled"
       @webkitpresentationmodechanged="syncPictureInPictureState"
     />
 

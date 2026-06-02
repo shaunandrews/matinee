@@ -66,6 +66,14 @@ export type PlexMediaItem = {
   parentTitle?: string
   index?: string
   parentIndex?: string
+  childCount?: string
+  subtype?: string
+  rating?: string
+  viewOffset?: string
+  viewCount?: string
+  lastViewedAt?: string
+  leafCount?: string
+  viewedLeafCount?: string
   media: PlexMedia[]
 }
 
@@ -223,11 +231,36 @@ export async function fetchLibraries(connection: PlexConnection): Promise<PlexLi
 export async function fetchLibraryItems(
   connection: PlexConnection,
   sectionKey: string,
+  sort = '',
 ): Promise<PlexMediaItem[]> {
   const { container } = await fetchPlexXml(connection, `/library/sections/${sectionKey}/all`, {
     'X-Plex-Container-Start': '0',
     'X-Plex-Container-Size': '100',
+    ...(sort ? { sort } : {}),
   })
+
+  return [...children(container, 'Video'), ...children(container, 'Directory')].map(parseMediaItem)
+}
+
+export async function fetchCollections(
+  connection: PlexConnection,
+  sectionKey: string,
+): Promise<PlexMediaItem[]> {
+  const { container } = await fetchPlexXml(connection, `/library/sections/${sectionKey}/collections`)
+
+  return children(container, 'Directory').map(parseMediaItem)
+}
+
+export async function fetchCollectionChildren(
+  connection: PlexConnection,
+  ratingKey: string,
+  sort = '',
+): Promise<PlexMediaItem[]> {
+  const { container } = await fetchPlexXml(
+    connection,
+    `/library/collections/${ratingKey}/children`,
+    sort ? { sort } : undefined,
+  )
 
   return [...children(container, 'Video'), ...children(container, 'Directory')].map(parseMediaItem)
 }
@@ -239,6 +272,32 @@ export async function fetchChildren(
   const { container } = await fetchPlexXml(connection, `/library/metadata/${ratingKey}/children`)
 
   return [...children(container, 'Video'), ...children(container, 'Directory')].map(parseMediaItem)
+}
+
+// A single library section's On Deck: Plex natively mixes partially-watched
+// items and the next unwatched episode of shows you're partway through — exactly
+// the "Continue Watching" semantics — scoped to one library so each library has
+// its own row rather than a single global mix.
+export async function fetchOnDeck(
+  connection: PlexConnection,
+  sectionKey: string,
+): Promise<PlexMediaItem[]> {
+  const { container } = await fetchPlexXml(connection, `/library/sections/${sectionKey}/onDeck`)
+
+  return [...children(container, 'Video'), ...children(container, 'Directory')].map(parseMediaItem)
+}
+
+// Re-read a single item's metadata so the UI can reflect updated progress
+// (viewOffset/viewCount) after playback or a manual watched-state change without
+// reloading the whole library.
+export async function fetchItemMetadata(
+  connection: PlexConnection,
+  ratingKey: string,
+): Promise<PlexMediaItem | null> {
+  const { container } = await fetchPlexXml(connection, `/library/metadata/${ratingKey}`)
+  const element = children(container, 'Video')[0] ?? children(container, 'Directory')[0]
+
+  return element ? parseMediaItem(element) : null
 }
 
 export async function fetchTranscodeDecision(
@@ -271,6 +330,63 @@ export async function fetchTranscodeDecision(
     videoDecision: videoStream ? attr(videoStream, 'decision') : '',
     audioDecision: audioStream ? attr(audioStream, 'decision') : '',
     raw,
+  }
+}
+
+// Plex's library agent identifier, required on every timeline/scrobble call so
+// the server attributes the progress update to the right metadata source.
+const PLEX_LIBRARY_IDENTIFIER = 'com.plexapp.plugins.library'
+
+export type TimelineState = 'playing' | 'paused' | 'stopped'
+
+// Report playback position to Plex. This is what updates `viewOffset` on the
+// server and drives On Deck / Continue Watching across every Plex client.
+export async function reportTimeline(
+  connection: PlexConnection,
+  params: { ratingKey: string; state: TimelineState; timeMs: number; durationMs: number },
+): Promise<void> {
+  await sendPlexCommand(connection, '/:/timeline', {
+    ratingKey: params.ratingKey,
+    key: `/library/metadata/${params.ratingKey}`,
+    identifier: PLEX_LIBRARY_IDENTIFIER,
+    state: params.state,
+    time: String(Math.max(0, Math.round(params.timeMs))),
+    duration: String(Math.max(0, Math.round(params.durationMs))),
+  })
+}
+
+// Mark an item watched (increments viewCount, clears the resume offset).
+export async function scrobble(connection: PlexConnection, ratingKey: string): Promise<void> {
+  await sendPlexCommand(connection, '/:/scrobble', {
+    identifier: PLEX_LIBRARY_IDENTIFIER,
+    key: ratingKey,
+  })
+}
+
+// Mark an item unwatched. Plex also clears any resume offset as a side effect,
+// which is how we implement "Clear resume point".
+export async function unscrobble(connection: PlexConnection, ratingKey: string): Promise<void> {
+  await sendPlexCommand(connection, '/:/unscrobble', {
+    identifier: PLEX_LIBRARY_IDENTIFIER,
+    key: ratingKey,
+  })
+}
+
+async function sendPlexCommand(
+  connection: PlexConnection,
+  path: string,
+  params: Record<string, string>,
+): Promise<void> {
+  const requestUrl = makePlexUrl(connection, path, params)
+
+  logInfo(`Plex command ${path}`, JSON.stringify(params))
+
+  const response = await fetch(requestUrl)
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    logError(`Plex command ${path} failed`, `${response.status} ${response.statusText} ${preview(text)}`)
+    throw new Error(`Plex command ${path} failed with ${response.status} ${response.statusText}.`)
   }
 }
 
@@ -349,6 +465,14 @@ function parseMediaItem(element: Element): PlexMediaItem {
     parentTitle: attr(element, 'parentTitle'),
     index: attr(element, 'index'),
     parentIndex: attr(element, 'parentIndex'),
+    childCount: attr(element, 'childCount'),
+    subtype: attr(element, 'subtype'),
+    rating: attr(element, 'rating'),
+    viewOffset: attr(element, 'viewOffset'),
+    viewCount: attr(element, 'viewCount'),
+    lastViewedAt: attr(element, 'lastViewedAt'),
+    leafCount: attr(element, 'leafCount'),
+    viewedLeafCount: attr(element, 'viewedLeafCount'),
     media: children(element, 'Media').map((media) => ({
       id: attr(media, 'id'),
       videoCodec: attr(media, 'videoCodec'),

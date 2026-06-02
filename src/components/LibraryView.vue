@@ -9,6 +9,9 @@ import type {
   PlexMediaItem,
   PlexMediaPart,
 } from '../plex'
+import Button from './Button.vue'
+import ContinueWatchingRow from './ContinueWatchingRow.vue'
+import Icon from './Icon.vue'
 import LibraryGrid from './LibraryGrid.vue'
 import MediaDetails from './MediaDetails.vue'
 import NowPlayingPanel from './NowPlayingPanel.vue'
@@ -31,12 +34,22 @@ const props = defineProps<{
   selectedLibraryKey: string
   query: string
   filteredItems: PlexMediaItem[]
+  browseMode: 'all' | 'collections'
+  activeCollection: PlexMediaItem | null
+  sortOptions: { key: string; label: string }[]
+  sortKey: string
+  sortDir: 'asc' | 'desc'
+  canToggleSortDir: boolean
+  showSortControl: boolean
+  gridColumnMin: number
+  isSearching: boolean
   selectedItem: PlexMediaItem | null
   selectedThumb: string
   selectedMedia?: PlexMedia
   selectedPart?: PlexMediaPart
   selectedIsPlayable: boolean
   isSelectedNowPlaying: boolean
+  isSelectedShuffling: boolean
   selectedPlaybackMode: 'direct' | 'transcode'
   selectedShowSeasons: SeasonGroup[]
   isLoadingLibrary: boolean
@@ -47,6 +60,8 @@ const props = defineProps<{
   nowPlayingPlaybackMode: 'direct' | 'transcode'
   nowPlayingPlaybackNote: string
   playRequestId: number
+  startOffsetSeconds: number
+  onDeckItems: PlexMediaItem[]
   nextUpItem: PlexMediaItem | null
   nextUpCountdown: number
   showNextUp: boolean
@@ -59,9 +74,19 @@ const props = defineProps<{
 const emit = defineEmits<{
   selectLibrary: [key: string]
   updateQuery: [query: string]
+  updateBrowseMode: [mode: 'all' | 'collections']
+  openCollection: [collection: PlexMediaItem]
+  closeCollection: []
+  updateSort: [key: string]
+  toggleSortDir: []
+  updateGridSize: [value: number]
   selectItem: [item: PlexMediaItem]
   closeItem: []
-  playItem: [item: PlexMediaItem]
+  playItem: [item: PlexMediaItem, resume?: boolean]
+  markWatched: [item: PlexMediaItem]
+  markUnwatched: [item: PlexMediaItem]
+  clearResume: [item: PlexMediaItem]
+  shuffle: [item: PlexMediaItem]
   playerDragStart: [event: PointerEvent]
   playerResizeStart: [corner: 'nw' | 'ne' | 'sw' | 'se', event: PointerEvent]
   playerFullSizeToggle: []
@@ -69,6 +94,7 @@ const emit = defineEmits<{
   playerMediaSize: [size: { width: number; height: number }]
   playerProgress: [progress: { currentTime: number; duration: number; paused: boolean }]
   playNextUp: []
+  restartStream: [reason: string]
   stopPlayback: []
 }>()
 
@@ -97,12 +123,68 @@ watch(
   },
 )
 
+// The Continue Watching row only belongs on the default library browse — not in
+// search results, the collections list, or a drilled-in collection.
+const showContinueWatching = computed(
+  () =>
+    !props.isSearching &&
+    !props.activeCollection &&
+    props.browseMode === 'all' &&
+    props.onDeckItems.length > 0,
+)
+
+// The main play button reports a Resume/Restart choice; episodes and On Deck
+// items carry their own resume intent. All route through the single playItem emit.
+function playMain(resume: boolean) {
+  if (props.selectedItem) {
+    emit('playItem', props.selectedItem, resume)
+  }
+}
+
+function playChild(item: PlexMediaItem, resume?: boolean) {
+  emit('playItem', item, resume)
+}
+
+function onGridSize(event: Event) {
+  emit('updateGridSize', Number((event.target as HTMLInputElement).value))
+}
+
 function openItem(item: PlexMediaItem, rect: CardRect) {
+  if (item.type === 'collection') {
+    emit('openCollection', item)
+    return
+  }
+
   modalOrigin.value = rect
   modalSourceRatingKey.value = item.ratingKey
   modalReady.value = false
   emit('selectItem', item)
 }
+
+const collectionCountLabel = computed(() => {
+  const collection = props.activeCollection
+
+  if (!collection) {
+    return ''
+  }
+
+  const count = Number(collection.childCount) || 0
+  const noun = collection.subtype === 'show' ? 'show' : collection.subtype === 'artist' ? 'artist' : 'movie'
+
+  return `${count} ${noun}${count === 1 ? '' : 's'}`
+})
+
+const gridEmptyLabel = computed(() => {
+  if (props.isSearching) {
+    return 'No items match this search.'
+  }
+
+  if (props.browseMode === 'collections' && !props.activeCollection) {
+    return 'No collections in this library.'
+  }
+
+  return 'Nothing here yet.'
+})
 
 async function closeModal() {
   if (!props.selectedItem || isClosing.value) {
@@ -226,6 +308,7 @@ function shouldReduceMotion() {
         :title="nowPlayingItem.title"
         :playback-note="nowPlayingPlaybackNote"
         :play-request-id="playRequestId"
+        :start-offset-seconds="startOffsetSeconds"
         :next-up-title="nextUpItem?.title ?? ''"
         :next-up-countdown="nextUpCountdown"
         :show-next-up="showNextUp"
@@ -240,6 +323,7 @@ function shouldReduceMotion() {
         @media-size="emit('playerMediaSize', $event)"
         @progress="emit('playerProgress', $event)"
         @play-next-up="emit('playNextUp')"
+        @restart-stream="emit('restartStream', $event)"
         @stop="emit('stopPlayback')"
       />
 
@@ -252,13 +336,96 @@ function shouldReduceMotion() {
           @select-library="emit('selectLibrary', $event)"
           @update-query="emit('updateQuery', $event)"
         />
+
+        <div v-if="!isSearching" class="grid-controls hstack items-center gap-m flex-wrap justify-between w-full">
+          <nav v-if="activeCollection" class="breadcrumb hstack items-center gap-s min-w-0" aria-label="Collection">
+            <Button class="crumb-back hstack items-center gap-2xs flex-none px-s py-xs" type="button" @click="emit('closeCollection')">
+              <Icon name="chevron-left" />
+              Collections
+            </Button>
+            <span class="crumb-current overflow-hidden whitespace-nowrap min-w-0">
+              <strong>{{ activeCollection.title }}</strong>
+              <small v-if="collectionCountLabel"> · {{ collectionCountLabel }}</small>
+            </span>
+          </nav>
+
+          <div v-else class="scope-toggle hstack gap-2xs flex-none" role="tablist" aria-label="Browse mode">
+            <Button
+              :class="['scope-option px-s py-xs', { active: browseMode === 'all' }]"
+              :aria-selected="browseMode === 'all'"
+              role="tab"
+              type="button"
+              @click="emit('updateBrowseMode', 'all')"
+            >
+              All
+            </Button>
+            <Button
+              :class="['scope-option px-s py-xs', { active: browseMode === 'collections' }]"
+              :aria-selected="browseMode === 'collections'"
+              role="tab"
+              type="button"
+              @click="emit('updateBrowseMode', 'collections')"
+            >
+              Collections
+            </Button>
+          </div>
+
+          <div class="control-cluster hstack items-center gap-l flex-none">
+            <div class="size-control hstack items-center gap-xs flex-none">
+              <Icon class="size-icon" name="grid-3x3-gap" />
+              <input
+                class="size-slider"
+                type="range"
+                min="6"
+                max="14"
+                step="0.5"
+                :value="gridColumnMin"
+                aria-label="Grid item size"
+                @input="onGridSize"
+              />
+              <Icon class="size-icon size-icon-large" name="grid" />
+            </div>
+
+            <div v-if="showSortControl" class="sort-control hstack items-center gap-2xs flex-none">
+              <label class="sort-label flex-none" for="sort-select">Sort</label>
+              <select
+                id="sort-select"
+                class="sort-select rounded-s px-s py-xs"
+                :value="sortKey"
+                @change="emit('updateSort', ($event.target as HTMLSelectElement).value)"
+              >
+                <option v-for="option in sortOptions" :key="option.key" :value="option.key">
+                  {{ option.label }}
+                </option>
+              </select>
+              <Button
+                class="sort-dir flex-none px-s py-xs"
+                type="button"
+                :disabled="!canToggleSortDir"
+                :aria-label="sortDir === 'asc' ? 'Sort ascending' : 'Sort descending'"
+                @click="emit('toggleSortDir')"
+              >
+                <Icon :name="sortDir === 'asc' ? 'sort-down-alt' : 'sort-down'" />
+              </Button>
+            </div>
+          </div>
+        </div>
       </div>
+
+      <ContinueWatchingRow
+        v-if="showContinueWatching"
+        :items="onDeckItems"
+        :connection="connection"
+        @resume="playChild($event, true)"
+      />
 
       <LibraryGrid
         :connection="connection"
         :is-loading="isLoadingLibrary"
         :items="filteredItems"
         :active-rating-key="modalSourceRatingKey ?? undefined"
+        :empty-label="gridEmptyLabel"
+        :column-min="gridColumnMin"
         @select-item="openItem"
       />
     </section>
@@ -266,7 +433,7 @@ function shouldReduceMotion() {
     <Teleport to="body">
       <div
         v-if="selectedItem"
-        class="modal-layer grid place-items-center p-xl"
+        class="modal-layer grid place-items-center"
         :class="{ ready: modalReady, closing: isClosing }"
         @keydown.esc="closeModal"
       >
@@ -299,11 +466,16 @@ function shouldReduceMotion() {
             :part="selectedPart"
             :is-playable="selectedIsPlayable"
             :is-now-playing="isSelectedNowPlaying"
+            :is-shuffling="isSelectedShuffling"
             :playback-mode="selectedPlaybackMode"
             :seasons="selectedShowSeasons"
             :is-loading-show="isLoadingShow"
-            @play="emit('playItem', selectedItem)"
-            @play-item="emit('playItem', $event)"
+            @play="playMain"
+            @play-item="playChild"
+            @mark-watched="emit('markWatched', $event)"
+            @mark-unwatched="emit('markUnwatched', $event)"
+            @clear-resume="emit('clearResume', $event)"
+            @shuffle="emit('shuffle', selectedItem)"
           />
         </section>
       </div>
@@ -338,9 +510,9 @@ function shouldReduceMotion() {
 
 .details-modal {
   position: relative;
-  width: min(62rem, 100%);
-  min-height: min(80svh, 48rem);
-  max-height: min(48rem, calc(100svh - var(--space-xl) * 2));
+  display: flex;
+  width: 100%;
+  height: 100%;
   border: 1px solid var(--color-chrome-border);
   background: var(--color-chrome-bg);
   background-position: top center;
@@ -350,6 +522,14 @@ function shouldReduceMotion() {
   opacity: 0;
   transform-origin: top left;
   will-change: transform, opacity;
+}
+
+/* Constrain the content to a readable width and center it both axes within the
+   full-viewport panel. margin:auto keeps the top reachable when content (e.g. a
+   show's episode browser) is taller than the viewport and the panel scrolls. */
+.details-modal :deep(.details) {
+  width: min(62rem, 100%);
+  margin: auto;
 }
 
 .modal-layer.ready .details-modal {
@@ -387,14 +567,68 @@ function shouldReduceMotion() {
     padding: var(--space-m);
   }
 
-  .modal-layer {
-    padding: var(--space-m);
-  }
-
   .details-modal {
-    min-height: calc(100svh - var(--space-m) * 2);
-    max-height: calc(100svh - var(--space-m) * 2);
     padding: var(--space-l);
   }
+}
+
+.size-control {
+  color: var(--color-chrome-fg-muted);
+}
+
+.size-icon {
+  font-size: var(--font-size-xs);
+}
+
+.size-icon-large {
+  font-size: var(--font-size-md);
+}
+
+.size-slider {
+  width: 7rem;
+  accent-color: var(--color-chrome-fg);
+  cursor: pointer;
+}
+
+/* Segmented All / Collections toggle, mirroring the season-nav pill styling. */
+.scope-toggle :deep(.button) {
+  border: 1px solid var(--color-chrome-border);
+  background: var(--color-chrome-bg);
+  color: var(--color-chrome-fg-muted);
+}
+
+.scope-toggle :deep(.button.active) {
+  border-color: var(--color-chrome-fg);
+  background: var(--color-chrome-fg);
+  color: var(--color-chrome-bg);
+}
+
+.sort-label {
+  color: var(--color-chrome-fg-muted);
+  font-size: var(--font-size-xs);
+}
+
+.sort-select {
+  border: 1px solid var(--color-chrome-border);
+  background: var(--color-chrome-bg);
+  color: var(--color-chrome-fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sort-dir.button,
+.crumb-back.button {
+  border: 1px solid var(--color-chrome-border);
+  background: var(--color-chrome-bg);
+  color: var(--color-chrome-fg);
+}
+
+.crumb-current {
+  color: var(--color-chrome-fg-muted);
+  text-overflow: ellipsis;
+}
+
+.crumb-current strong {
+  color: var(--color-chrome-fg);
 }
 </style>

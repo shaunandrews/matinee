@@ -5,6 +5,10 @@
   --color-chrome-fg-muted: #666;
   --color-chrome-border: #ddd;
   --color-chrome-hover: color-mix(in srgb, var(--color-chrome-fg) 8%, transparent);
+  /* Progress accent for resume bars — vivid enough to read over any poster art,
+     in both light and dark. */
+  --color-progress: #e5a00d;
+  --color-progress-track: rgb(0 0 0 / 60%);
 }
 
 @media (prefers-color-scheme: dark) {

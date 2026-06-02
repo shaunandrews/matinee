@@ -16,6 +16,7 @@ defineProps<{
   title: string
   playbackNote: string
   playRequestId: number
+  startOffsetSeconds: number
   nextUpTitle: string
   nextUpCountdown: number
   showNextUp: boolean
@@ -34,6 +35,7 @@ const emit = defineEmits<{
   mediaSize: [size: { width: number; height: number }]
   progress: [progress: { currentTime: number; duration: number; paused: boolean }]
   playNextUp: []
+  restartStream: [reason: string]
 }>()
 </script>
 
@@ -52,6 +54,7 @@ const emit = defineEmits<{
       :title="title"
       :playback-note="playbackNote"
       :play-request-id="playRequestId"
+      :start-offset-seconds="startOffsetSeconds"
       :next-up-title="nextUpTitle"
       :next-up-countdown="nextUpCountdown"
       :show-next-up="showNextUp"
@@ -62,6 +65,7 @@ const emit = defineEmits<{
       @media-size="emit('mediaSize', $event)"
       @progress="emit('progress', $event)"
       @play-next-up="emit('playNextUp')"
+      @restart-stream="emit('restartStream', $event)"
     >
       <template #actions>
         <Button class="px-s py-xs" type="button" :aria-pressed="isFullSize" @click="emit('fullSizeToggle')">

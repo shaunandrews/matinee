@@ -48,6 +48,17 @@ export function useNowPlaying(connection: Ref<PlexConnection>) {
     sessionStorage.removeItem(NOW_PLAYING_STORAGE_KEY)
   }
 
+  function refreshSession() {
+    if (!item.value) {
+      return false
+    }
+
+    sessionId.value = crypto.randomUUID()
+    playRequestId.value += 1
+    save()
+    return true
+  }
+
   function restore() {
     try {
       const saved = JSON.parse(sessionStorage.getItem(NOW_PLAYING_STORAGE_KEY) || 'null') as
@@ -59,7 +70,7 @@ export function useNowPlaying(connection: Ref<PlexConnection>) {
 
       if (saved?.item?.ratingKey) {
         item.value = saved.item
-        sessionId.value = saved.sessionId || crypto.randomUUID()
+        sessionId.value = crypto.randomUUID()
       }
     } catch {
       sessionStorage.removeItem(NOW_PLAYING_STORAGE_KEY)
@@ -76,7 +87,6 @@ export function useNowPlaying(connection: Ref<PlexConnection>) {
       NOW_PLAYING_STORAGE_KEY,
       JSON.stringify({
         item: item.value,
-        sessionId: sessionId.value,
       }),
     )
   }
@@ -90,6 +100,7 @@ export function useNowPlaying(connection: Ref<PlexConnection>) {
     playbackNote,
     play,
     playRequestId,
+    refreshSession,
     restore,
     save,
     sessionId,

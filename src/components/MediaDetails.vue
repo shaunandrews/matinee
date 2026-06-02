@@ -2,8 +2,9 @@
 import { computed, ref, watch } from 'vue'
 import type { PlexConnection, PlexMediaItem, PlexMedia, PlexMediaPart } from '../plex'
 import { makePlexResourceUrl } from '../plex'
-import { formatDuration } from '../utils/media'
+import { formatDuration, formatTimecode, isWatched, resumeFraction } from '../utils/media'
 import Button from './Button.vue'
+import Icon from './Icon.vue'
 
 type SeasonGroup = {
   season: PlexMediaItem
@@ -18,15 +19,38 @@ const props = defineProps<{
   part?: PlexMediaPart
   isPlayable: boolean
   isNowPlaying: boolean
+  isShuffling: boolean
   playbackMode: 'direct' | 'transcode'
   seasons: SeasonGroup[]
   isLoadingShow: boolean
 }>()
 
 const emit = defineEmits<{
-  play: []
-  playItem: [item: PlexMediaItem]
+  play: [resume: boolean]
+  playItem: [item: PlexMediaItem, resume?: boolean]
+  shuffle: []
+  markWatched: [item: PlexMediaItem]
+  markUnwatched: [item: PlexMediaItem]
+  clearResume: [item: PlexMediaItem]
 }>()
+
+// Below this much progress, "Resume" isn't worth offering — just play from start.
+const RESUME_PROMPT_THRESHOLD_MS = 60_000
+
+const itemWatched = computed(() => isWatched(props.item))
+const resumeOffsetMs = computed(() => Number(props.item.viewOffset) || 0)
+const canResume = computed(
+  () => props.isPlayable && !itemWatched.value && resumeOffsetMs.value > RESUME_PROMPT_THRESHOLD_MS,
+)
+const resumeLabel = computed(() => `Resume ${formatTimecode(resumeOffsetMs.value)}`)
+
+function episodeWatched(episode: PlexMediaItem) {
+  return isWatched(episode)
+}
+
+function episodeResumeFraction(episode: PlexMediaItem) {
+  return resumeFraction(episode)
+}
 
 const selectedSeasonKey = ref('')
 const selectedSeason = computed(() => {
@@ -77,18 +101,70 @@ function episodeThumb(episode: PlexMediaItem) {
           <p class="meta">{{ [item.year, formatDuration(item.duration)].filter(Boolean).join(' / ') }}</p>
         </div>
 
+        <div v-if="isPlayable" class="play-actions hstack items-center gap-xs flex-none">
+          <template v-if="canResume && !isNowPlaying">
+            <Button class="play-button px-s py-xs" type="button" @click="emit('play', true)">
+              {{ resumeLabel }}
+            </Button>
+            <Button class="secondary-action px-s py-xs" type="button" @click="emit('play', false)">
+              Start over
+            </Button>
+          </template>
+          <Button
+            v-else
+            class="play-button px-s py-xs"
+            type="button"
+            :disabled="isNowPlaying"
+            @click="emit('play', false)"
+          >
+            {{ isNowPlaying ? 'Playing' : 'Play' }}
+          </Button>
+        </div>
+
         <Button
-          v-if="isPlayable"
-          class="play-button flex-none px-s py-xs"
+          v-else-if="item.type === 'show'"
+          :class="['play-button hstack items-center gap-xs flex-none px-s py-xs', { active: isShuffling }]"
           type="button"
-          :disabled="isNowPlaying"
-          @click="emit('play')"
+          :aria-pressed="isShuffling"
+          @click="emit('shuffle')"
         >
-          {{ isNowPlaying ? 'Playing' : 'Play' }}
+          <Icon name="shuffle" />
+          {{ isShuffling ? 'Shuffling' : 'Shuffle' }}
         </Button>
       </div>
 
       <p v-if="item.summary" class="summary">{{ item.summary }}</p>
+
+      <div class="watch-controls hstack items-center gap-xs flex-wrap">
+        <Button
+          v-if="itemWatched"
+          class="watch-control hstack items-center gap-2xs px-s py-xs"
+          type="button"
+          @click="emit('markUnwatched', item)"
+        >
+          <Icon name="eye-slash" />
+          Mark unwatched
+        </Button>
+        <Button
+          v-else
+          class="watch-control hstack items-center gap-2xs px-s py-xs"
+          type="button"
+          @click="emit('markWatched', item)"
+        >
+          <Icon name="check-lg" />
+          Mark watched
+        </Button>
+
+        <Button
+          v-if="resumeOffsetMs > 0 && !itemWatched"
+          class="watch-control hstack items-center gap-2xs px-s py-xs"
+          type="button"
+          @click="emit('clearResume', item)"
+        >
+          <Icon name="x-circle" />
+          Clear resume
+        </Button>
+      </div>
     </div>
 
     <section v-if="item.type === 'show'" class="episode-browser grid gap-l rounded-s mt-l p-l">
@@ -117,14 +193,24 @@ function episodeThumb(episode: PlexMediaItem) {
             type="button"
             @click="emit('playItem', episode)"
           >
-            <img
-              v-if="episodeThumb(episode)"
-              class="w-full"
-              :src="episodeThumb(episode)"
-              :alt="`${episode.title} thumbnail`"
-              loading="lazy"
-            />
-            <span v-else class="episode-thumb-fallback grid place-items-center">{{ episode.index || '' }}</span>
+            <span class="episode-thumb-wrap block w-full">
+              <img
+                v-if="episodeThumb(episode)"
+                class="w-full block"
+                :src="episodeThumb(episode)"
+                :alt="`${episode.title} thumbnail`"
+                loading="lazy"
+              />
+              <span v-else class="episode-thumb-fallback grid place-items-center">{{ episode.index || '' }}</span>
+
+              <span v-if="episodeWatched(episode)" class="episode-watched grid place-items-center" aria-label="Watched">
+                <Icon name="check-lg" />
+              </span>
+
+              <span v-if="episodeResumeFraction(episode) > 0" class="episode-resume-bar" aria-hidden="true">
+                <span class="episode-resume-fill block h-full" :style="{ width: `${episodeResumeFraction(episode) * 100}%` }" />
+              </span>
+            </span>
 
             <span class="episode-copy grid gap-xs min-w-0">
               <strong class="overflow-hidden whitespace-nowrap">{{ episode.index ? `${episode.index}. ` : '' }}{{ episode.title }}</strong>
@@ -222,6 +308,59 @@ h2 {
 .episode-thumb-fallback {
   color: var(--color-chrome-fg-muted);
   font-weight: 700;
+}
+
+.episode-thumb-wrap {
+  position: relative;
+}
+
+.episode-watched {
+  position: absolute;
+  top: var(--space-2xs);
+  right: var(--space-2xs);
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: var(--radius-full);
+  background: var(--color-chrome-fg);
+  color: var(--color-chrome-bg);
+  font-size: var(--font-size-2xs);
+}
+
+.episode-resume-bar {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 0.375rem;
+  background: var(--color-progress-track);
+}
+
+.episode-resume-fill {
+  background: var(--color-progress);
+}
+
+.watch-controls :deep(.button) {
+  border: 1px solid var(--color-chrome-border);
+  background: var(--color-chrome-bg);
+  color: var(--color-chrome-fg-muted);
+  font-size: var(--font-size-xs);
+}
+
+.watch-controls :deep(.button:hover),
+.watch-controls :deep(.button:focus-visible) {
+  border-color: var(--color-chrome-fg);
+  color: var(--color-chrome-fg);
+}
+
+.secondary-action.button {
+  border: 1px solid var(--color-chrome-border);
+  background: var(--color-chrome-bg);
+  color: var(--color-chrome-fg);
+}
+
+.secondary-action.button:hover,
+.secondary-action.button:focus-visible {
+  border-color: var(--color-chrome-fg);
 }
 
 .episode-copy strong,
