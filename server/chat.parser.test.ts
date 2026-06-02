@@ -21,8 +21,11 @@ test('thinking_delta is ignored', () => {
   assert.deepEqual(parseStreamLine(thinkingDelta), [])
 })
 
-test('init and hook events are ignored', () => {
+test('system init event is ignored', () => {
   assert.deepEqual(parseStreamLine(init), [])
+})
+
+test('session hook event is ignored', () => {
   assert.deepEqual(parseStreamLine(hook), [])
 })
 
@@ -33,6 +36,19 @@ test('tool_use becomes a tool event with a label', () => {
       name: 'Bash',
       summary: "ssh -T shaunandrews@media.local 'echo ok'",
       label: "Bash: ssh -T shaunandrews@media.local 'echo ok'",
+    },
+  ])
+})
+
+test('tool summary falls back past missing fields to the next available one', () => {
+  const noCommand =
+    '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_2","name":"WebSearch","input":{"query":"severance season 2"}}]},"session_id":"x"}'
+  assert.deepEqual(parseStreamLine(noCommand), [
+    {
+      type: 'tool',
+      name: 'WebSearch',
+      summary: 'severance season 2',
+      label: 'WebSearch: severance season 2',
     },
   ])
 })

@@ -26,6 +26,7 @@ export function parseStreamLine(line: string): UiEvent[] {
   }
 
   // Tool invocations arrive on the consolidated assistant message (full input).
+  // Only tool_use blocks are surfaced here; assistant text arrives via stream_event lines.
   if (obj.type === 'assistant' && Array.isArray(obj.message?.content)) {
     const events: UiEvent[] = []
     for (const block of obj.message.content) {
