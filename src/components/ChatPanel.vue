@@ -77,8 +77,8 @@ function onKeydown(event: KeyboardEvent) {
         :disabled="busy"
         @keydown="onKeydown"
       />
-      <Button v-if="busy" type="button" class="chat-send" @click="stop()" title="Stop"><Icon name="stop-fill" /></Button>
-      <Button v-else type="submit" class="chat-send" :disabled="!draft.trim()" title="Send"><Icon name="send" /></Button>
+      <Button v-if="busy" type="button" @click="stop()" title="Stop"><Icon name="stop-fill" /></Button>
+      <Button v-else type="submit" :disabled="!draft.trim()" title="Send"><Icon name="send" /></Button>
     </form>
   </section>
 </template>

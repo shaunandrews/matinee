@@ -51,6 +51,7 @@ function applyLine(line: string, assistant: UiChatMessage) {
   if (event.type === 'delta') assistant.content += event.text
   else if (event.type === 'tool') assistant.tools.push(event.label as string)
   else if (event.type === 'result') {
+    // Final text is authoritative — replace the streamed accumulation, don't append.
     if (event.text) assistant.content = event.text
   } else if (event.type === 'error') assistant.content += `\n\n⚠️ ${event.message}`
 }
@@ -58,8 +59,11 @@ function applyLine(line: string, assistant: UiChatMessage) {
 async function send(text: string) {
   if (busy.value || !text.trim()) return
   messages.value.push({ role: 'user', content: text, tools: [], streaming: false })
-  const assistant: UiChatMessage = { role: 'assistant', content: '', tools: [], streaming: true }
-  messages.value.push(assistant)
+  messages.value.push({ role: 'assistant', content: '', tools: [], streaming: true })
+  // Mutate through the reactive proxy Vue stored in the array — NOT the raw literal.
+  // Writing to the raw object would change data without firing reactivity, so the
+  // streamed reply would never re-render.
+  const assistant = messages.value[messages.value.length - 1]
   busy.value = true
   controller = new AbortController()
 
