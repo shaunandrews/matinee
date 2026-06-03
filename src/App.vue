@@ -24,6 +24,8 @@ import {
 } from './plex'
 import ConnectView from './components/ConnectView.vue'
 import LibraryView from './components/LibraryView.vue'
+import ChatBubble from './components/ChatBubble.vue'
+import ChatPanel from './components/ChatPanel.vue'
 import { useFloatingPanel } from './composables/useFloatingPanel'
 import { useNowPlaying } from './composables/useNowPlaying'
 import { usePlexProgress } from './composables/usePlexProgress'
@@ -1179,4 +1181,7 @@ function friendlyError(err: unknown) {
     @restart-stream="restartPlaybackStream"
     @stop-playback="stopPlayback"
   />
+
+  <ChatBubble />
+  <ChatPanel />
 </template>
