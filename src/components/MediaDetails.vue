@@ -32,6 +32,7 @@ const emit = defineEmits<{
   markWatched: [item: PlexMediaItem]
   markUnwatched: [item: PlexMediaItem]
   clearResume: [item: PlexMediaItem]
+  deleteItem: [item: PlexMediaItem]
 }>()
 
 // Below this much progress, "Resume" isn't worth offering — just play from start.
@@ -164,6 +165,15 @@ function episodeThumb(episode: PlexMediaItem) {
           <Icon name="x-circle" />
           Clear resume
         </Button>
+
+        <Button
+          class="watch-control delete-control hstack items-center gap-2xs px-s py-xs"
+          type="button"
+          @click="emit('deleteItem', item)"
+        >
+          <Icon name="trash" />
+          Delete
+        </Button>
       </div>
     </div>
 
@@ -185,14 +195,25 @@ function episodeThumb(episode: PlexMediaItem) {
           </Button>
         </nav>
 
-        <div v-if="selectedSeason" class="season-group grid gap-m">
+        <div v-if="selectedSeason" class="season-toolbar hstack items-center justify-between gap-m flex-wrap">
+          <span class="season-meta">{{ selectedSeason.episodes.length }} episodes</span>
           <Button
-            v-for="episode in selectedSeason.episodes"
-            :key="episode.ratingKey"
-            class="episode-row grid gap-m items-start w-full px-s py-xs text-left"
+            class="delete-control hstack items-center gap-2xs px-s py-xs"
             type="button"
-            @click="emit('playItem', episode)"
+            @click="emit('deleteItem', selectedSeason.season)"
           >
+            <Icon name="trash" />
+            Delete season
+          </Button>
+        </div>
+
+        <div v-if="selectedSeason" class="season-group grid gap-m">
+          <div v-for="episode in selectedSeason.episodes" :key="episode.ratingKey" class="episode-cell">
+            <Button
+              class="episode-row grid gap-m items-start w-full px-s py-xs text-left"
+              type="button"
+              @click="emit('playItem', episode)"
+            >
             <span class="episode-thumb-wrap block w-full">
               <img
                 v-if="episodeThumb(episode)"
@@ -217,7 +238,17 @@ function episodeThumb(episode: PlexMediaItem) {
               <small class="overflow-hidden whitespace-nowrap">{{ [episode.year, formatDuration(episode.duration)].filter(Boolean).join(' / ') }}</small>
               <span v-if="episode.summary" class="episode-summary overflow-hidden">{{ episode.summary }}</span>
             </span>
-          </Button>
+            </Button>
+
+            <button
+              class="episode-delete grid place-items-center"
+              type="button"
+              :aria-label="`Delete ${episode.title}`"
+              @click.stop="emit('deleteItem', episode)"
+            >
+              <Icon name="trash" />
+            </button>
+          </div>
         </div>
       </template>
 
@@ -273,6 +304,12 @@ h2 {
   background: color-mix(in srgb, var(--color-chrome-bg) 92%, transparent);
   box-shadow: 0 0.75rem 2rem rgb(0 0 0 / 20%);
   backdrop-filter: blur(14px);
+}
+
+/* Contain horizontal over-scroll so swiping the season pills past the end doesn't
+   trigger the browser's back gesture or chain to the page. */
+.season-nav {
+  overscroll-behavior-x: contain;
 }
 
 .season-nav :deep(.button) {
@@ -350,6 +387,65 @@ h2 {
 .watch-controls :deep(.button:focus-visible) {
   border-color: var(--color-chrome-fg);
   color: var(--color-chrome-fg);
+}
+
+/* Destructive controls read in red, and recolor their border on hover/focus
+   rather than the neutral chrome color. */
+.delete-control.button,
+.watch-controls :deep(.delete-control.button) {
+  border: 1px solid var(--color-chrome-border);
+  background: var(--color-chrome-bg);
+  color: #e5484d;
+}
+
+.delete-control.button:hover,
+.delete-control.button:focus-visible,
+.watch-controls :deep(.delete-control.button:hover),
+.watch-controls :deep(.delete-control.button:focus-visible) {
+  border-color: #e5484d;
+  color: #e5484d;
+}
+
+.season-toolbar {
+  color: var(--color-chrome-fg-muted);
+  font-size: var(--font-size-xs);
+}
+
+.season-toolbar :deep(.delete-control.button) {
+  font-size: var(--font-size-xs);
+}
+
+.episode-cell {
+  position: relative;
+}
+
+/* A trash overlay that stays out of the way until you hover or focus the
+   episode (or tab to the button itself). */
+.episode-delete {
+  position: absolute;
+  top: var(--space-xs);
+  right: var(--space-xs);
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid var(--color-chrome-border);
+  border-radius: var(--radius-full);
+  background: var(--color-chrome-bg);
+  color: #e5484d;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.episode-cell:hover .episode-delete,
+.episode-cell:focus-within .episode-delete,
+.episode-delete:focus-visible {
+  opacity: 1;
+}
+
+.episode-delete:hover,
+.episode-delete:focus-visible {
+  border-color: #e5484d;
+  background: color-mix(in srgb, #e5484d 12%, var(--color-chrome-bg));
 }
 
 .secondary-action.button {

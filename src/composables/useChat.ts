@@ -7,15 +7,54 @@ export type UiChatMessage = {
   streaming: boolean
 }
 
+const TOKEN_KEY = 'matinee-chat-token'
+
 const open = ref(false)
 const busy = ref(false)
 const messages = ref<UiChatMessage[]>([])
+// True once the server has rejected a request for want of a valid token. The panel
+// shows a token field; the secret is kept in localStorage (never baked into the
+// bundle), so a malicious page on another origin can't read it.
+const needsAuth = ref(false)
+const token = ref(readToken())
 let loaded = false
 let controller: AbortController | null = null
 
+function readToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function authHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...extra }
+  if (token.value) headers['x-matinee-token'] = token.value
+  return headers
+}
+
+async function setToken(value: string) {
+  token.value = value.trim()
+  try {
+    if (token.value) localStorage.setItem(TOKEN_KEY, token.value)
+    else localStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // Private mode / unavailable storage — token still works for this session.
+  }
+  if (token.value) {
+    needsAuth.value = false
+    await loadHistory()
+  }
+}
+
 async function loadHistory() {
   try {
-    const res = await fetch('/api/chat/history')
+    const res = await fetch('/api/chat/history', { headers: authHeaders() })
+    if (res.status === 401) {
+      needsAuth.value = true
+      return
+    }
     if (!res.ok) return
     const data = (await res.json()) as {
       messages?: Array<{ role: 'user' | 'assistant'; content: string; tools?: string[] }>
@@ -70,16 +109,21 @@ async function send(text: string) {
   try {
     const res = await fetch('/api/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ message: text }),
       signal: controller.signal,
     })
 
     if (!res.ok || !res.body) {
-      assistant.content +=
-        res.status === 409
-          ? '⚠️ Already working on something — one message at a time.'
-          : '⚠️ Request failed.'
+      if (res.status === 401) {
+        needsAuth.value = true
+        assistant.content += '⚠️ This assistant needs an access token. Enter it below.'
+      } else {
+        assistant.content +=
+          res.status === 409
+            ? '⚠️ Already working on something — one message at a time.'
+            : '⚠️ Request failed.'
+      }
       return
     }
 
@@ -118,7 +162,7 @@ function stop() {
 async function newChat() {
   if (busy.value) return
   try {
-    await fetch('/api/chat/reset', { method: 'POST' })
+    await fetch('/api/chat/reset', { method: 'POST', headers: authHeaders() })
   } catch {
     // ignore — local reset still happens below
   }
@@ -126,5 +170,5 @@ async function newChat() {
 }
 
 export function useChat() {
-  return { open, busy, messages, toggle, send, stop, newChat, loadHistory }
+  return { open, busy, messages, needsAuth, setToken, toggle, send, stop, newChat, loadHistory }
 }

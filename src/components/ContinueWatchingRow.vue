@@ -123,6 +123,9 @@ function cardSubtitle(item: PlexMediaItem) {
 .cw-track {
   /* Edge padding keeps the focus ring and shadow of the first/last card visible. */
   scroll-padding-inline: var(--space-l);
+  /* Contain horizontal over-scroll so swiping past the end doesn't trigger the
+     browser's back gesture or chain to the page. */
+  overscroll-behavior-x: contain;
 }
 
 .cw-card {

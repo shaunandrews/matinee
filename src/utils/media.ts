@@ -30,6 +30,31 @@ export function resumeFraction(item: PlexMediaItem) {
   return Math.min(offset / duration, 1)
 }
 
+// Total size on disk of an item's media files, in bytes. Only leaf items
+// (movies, episodes) carry media parts; shows and seasons report 0 here.
+export function itemFileSize(item: PlexMediaItem) {
+  return item.media.reduce(
+    (total, media) => total + media.parts.reduce((sum, part) => sum + (Number(part.size) || 0), 0),
+    0,
+  )
+}
+
+// Human-readable disk size in GB/TB (with an MB fallback for small files),
+// matching how capacity is shown elsewhere in the app.
+export function formatBytes(bytes: number) {
+  const gib = bytes / 1024 ** 3
+
+  if (gib >= 1024) {
+    return `${(gib / 1024).toFixed(1)} TB`
+  }
+
+  if (gib >= 1) {
+    return `${Math.round(gib)} GB`
+  }
+
+  return `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`
+}
+
 export function formatDuration(duration?: string) {
   if (!duration) {
     return ''

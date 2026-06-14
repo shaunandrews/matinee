@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Matinee">
+  <defs>
+    <linearGradient id="app-bg" x1="190" x2="834" y1="120" y2="900" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#242853"/>
+      <stop offset="0.55" stop-color="#111534"/>
+      <stop offset="1" stop-color="#05081c"/>
+    </linearGradient>
+    <linearGradient id="curtain" x1="236" x2="806" y1="172" y2="704" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f23ca7"/>
+      <stop offset="0.47" stop-color="#ff5f5d"/>
+      <stop offset="1" stop-color="#ffb13c"/>
+    </linearGradient>
+    <linearGradient id="seat" x1="514" x2="514" y1="682" y2="838" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fb4778"/>
+      <stop offset="0.45" stop-color="#511127"/>
+      <stop offset="1" stop-color="#09061a"/>
+    </linearGradient>
+    <radialGradient id="screen-glow" cx="0" cy="0" r="1" gradientTransform="matrix(0 190 -270 0 512 535)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffcc68" stop-opacity="0.9"/>
+      <stop offset="0.42" stop-color="#ff5d54" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#080717" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft-shadow" x="80" y="90" width="864" height="858" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="20" stdDeviation="22" flood-color="#000" flood-opacity="0.42"/>
+    </filter>
+    <filter id="inner-shadow" x="208" y="170" width="608" height="646" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#050414" flood-opacity="0.75"/>
+    </filter>
+    <clipPath id="stage-clip">
+      <rect width="552" height="594" x="236" y="178" rx="74"/>
+    </clipPath>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#app-bg)"/>
+
+  <g clip-path="url(#stage-clip)" filter="url(#inner-shadow)">
+    <rect width="552" height="594" x="236" y="178" fill="#090714"/>
+    <path fill="url(#screen-glow)" d="M236 178h552v594H236z"/>
+
+    <path fill="url(#curtain)" d="M236 239c0-57 66-89 111-54l151 116c9 7 21 7 30 0l151-116c45-35 111-3 111 54v437c-75-54-126-147-126-252v-58c0-17-20-27-34-17L536 421c-14 11-34 11-48 0l-94-72c-14-10-34 0-34 17v58c0 105-50 198-124 252z"/>
+    <path fill="#090714" fill-opacity="0.58" d="M276 676c58-58 91-141 91-231v-79c0-12 14-19 24-12l97 74c14 11 34 11 48 0l97-74c10-7 24 0 24 12v79c0 90 34 173 92 231v96H276z"/>
+    <path fill="#ff406f" fill-opacity="0.7" d="M236 676c74-54 124-147 124-252v-58c0-17 20-27 34-17l5 4c-5 104-35 220-163 323zm552 0C714 622 664 529 664 424v-58c0-17-20-27-34-17l-5 4c5 104 35 220 163 323z"/>
+
+    <path fill="#fff8c9" d="M482 471c0-22 24-35 43-23l67 43c17 11 17 36 0 47l-67 43c-19 12-43-1-43-23z"/>
+    <path fill="#fff8c9" opacity="0.9" filter="url(#soft-shadow)" d="M482 471c0-22 24-35 43-23l67 43c17 11 17 36 0 47l-67 43c-19 12-43-1-43-23z"/>
+
+    <path fill="#411020" d="M236 649h552v36H236z"/>
+    <path fill="#ff5d5d" d="M236 648h552v3H236z"/>
+    <g fill="url(#seat)">
+      <path d="M298 682h112c20 0 37 17 37 37v78H261v-78c0-20 17-37 37-37z"/>
+      <path d="M479 682h112c20 0 37 17 37 37v78H442v-78c0-20 17-37 37-37z"/>
+      <path d="M660 682h112c20 0 37 17 37 37v78H623v-78c0-20 17-37 37-37z"/>
+      <path d="M248 704h96c24 0 44 20 44 44v71H204v-71c0-24 20-44 44-44z"/>
+      <path d="M431 720h116c20 0 37 17 37 37v74H394v-74c0-20 17-37 37-37z"/>
+      <path d="M619 720h116c20 0 37 17 37 37v74H582v-74c0-20 17-37 37-37z"/>
+      <path d="M798 704h96c24 0 44 20 44 44v71H754v-71c0-24 20-44 44-44z"/>
+    </g>
+    <g fill="none" stroke="#ff4772" stroke-opacity="0.72" stroke-width="5">
+      <path d="M261 719c0-20 17-37 37-37h112c20 0 37 17 37 37"/>
+      <path d="M442 719c0-20 17-37 37-37h112c20 0 37 17 37 37"/>
+      <path d="M623 719c0-20 17-37 37-37h112c20 0 37 17 37 37"/>
+      <path d="M204 748c0-24 20-44 44-44h96c24 0 44 20 44 44"/>
+      <path d="M394 757c0-20 17-37 37-37h116c20 0 37 17 37 37"/>
+      <path d="M582 757c0-20 17-37 37-37h116c20 0 37 17 37 37"/>
+    </g>
+  </g>
+</svg>

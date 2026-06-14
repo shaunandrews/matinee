@@ -76,6 +76,13 @@ const html = computed(() => (props.role === 'assistant' && props.content ? rende
   padding-left: var(--space-l);
 }
 
+/* Cap the tool group to the message width. Without this the group shrink-wraps
+   to its widest chip's intrinsic (nowrap) width, so the chip's own max-width:100%
+   has nothing real to resolve against and long labels force horizontal scroll. */
+.chat-tools {
+  max-width: 100%;
+}
+
 .chat-tool {
   font-size: var(--font-size-2xs);
   color: var(--color-chrome-fg-muted);

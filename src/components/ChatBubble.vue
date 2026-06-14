@@ -39,4 +39,17 @@ const { open, toggle } = useChat()
 .chat-fab:hover {
   background: var(--color-chrome-hover);
 }
+
+@media (max-width: 640px) {
+  .chat-fab {
+    bottom: calc(var(--space-l) + env(safe-area-inset-bottom));
+    right: calc(var(--space-l) + env(safe-area-inset-right));
+  }
+
+  /* The full-screen chat sheet has its own close button, so the FAB would just
+     overlap the composer. Hide it while the sheet is open. */
+  .chat-fab.open {
+    display: none;
+  }
+}
 </style>

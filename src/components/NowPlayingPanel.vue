@@ -145,14 +145,22 @@ const emit = defineEmits<{
   cursor: nwse-resize;
 }
 
-@media (max-width: 560px) {
+/* Playback isn't a mobile target, but if the player ever opens on a phone,
+   dock it full-width at the bottom instead of floating. !important defeats any
+   stale drag/resize position carried in the inline style. */
+@media (max-width: 640px) {
   .now-playing {
-    right: var(--space-s);
-    bottom: var(--space-s);
-    width: calc(100vw - (var(--space-s) * 2));
-    min-width: min(16rem, calc(100vw - var(--space-s)));
-    max-width: calc(100vw - var(--space-s));
-    max-height: calc(100svh - var(--space-s));
+    inset: auto 0 0 0 !important;
+    width: 100vw !important;
+    min-width: 0 !important;
+    max-width: 100vw !important;
+    height: auto !important;
+    max-height: 70svh !important;
+    border-radius: 0 !important;
+  }
+
+  .resize-handle {
+    display: none;
   }
 }
 </style>

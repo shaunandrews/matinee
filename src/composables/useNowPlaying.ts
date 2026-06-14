@@ -5,12 +5,13 @@ import {
   type PlexConnection,
   type PlexMediaItem,
 } from '../plex'
+import { randomId } from '../utils/id'
 
 const NOW_PLAYING_STORAGE_KEY = 'matinee.nowPlaying'
 
 export function useNowPlaying(connection: Ref<PlexConnection>) {
   const item = ref<PlexMediaItem | null>(null)
-  const sessionId = ref<string>(crypto.randomUUID())
+  const sessionId = ref<string>(randomId())
   const playRequestId = ref(0)
 
   const media = computed(() => item.value?.media[0])
@@ -37,7 +38,7 @@ export function useNowPlaying(connection: Ref<PlexConnection>) {
     }
 
     item.value = nextItem
-    sessionId.value = crypto.randomUUID()
+    sessionId.value = randomId()
     playRequestId.value += 1
     save()
     return true
@@ -53,7 +54,7 @@ export function useNowPlaying(connection: Ref<PlexConnection>) {
       return false
     }
 
-    sessionId.value = crypto.randomUUID()
+    sessionId.value = randomId()
     playRequestId.value += 1
     save()
     return true
@@ -70,7 +71,7 @@ export function useNowPlaying(connection: Ref<PlexConnection>) {
 
       if (saved?.item?.ratingKey) {
         item.value = saved.item
-        sessionId.value = crypto.randomUUID()
+        sessionId.value = randomId()
       }
     } catch {
       sessionStorage.removeItem(NOW_PLAYING_STORAGE_KEY)

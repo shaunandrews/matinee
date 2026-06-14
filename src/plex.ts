@@ -372,6 +372,26 @@ export async function unscrobble(connection: PlexConnection, ratingKey: string):
   })
 }
 
+// Permanently delete an item (movie, show, season, or episode) from Plex. With
+// the server's "Allow media deletion" setting enabled, this also removes the
+// underlying files from disk, freeing space. There is no undo.
+export async function deleteMediaItem(connection: PlexConnection, ratingKey: string): Promise<void> {
+  const requestUrl = makePlexUrl(connection, `/library/metadata/${ratingKey}`)
+
+  logInfo(`Deleting Plex item ${ratingKey}`)
+
+  const response = await fetch(requestUrl, { method: 'DELETE' })
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    logError(`Delete ${ratingKey} failed`, `${response.status} ${response.statusText} ${preview(text)}`)
+    throw new Error(
+      `Plex refused to delete this item (${response.status} ${response.statusText}). ` +
+        'Make sure "Allow media deletion" is enabled in the Plex server settings.',
+    )
+  }
+}
+
 async function sendPlexCommand(
   connection: PlexConnection,
   path: string,

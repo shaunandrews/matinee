@@ -1,8 +1,10 @@
+import { execFile } from 'node:child_process'
 import dgram from 'node:dgram'
 import { appendFile, mkdir } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { Readable } from 'node:stream'
+import { promisify } from 'node:util'
 import type { Connect } from 'vite'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
@@ -20,6 +22,24 @@ type DiscoveredPlexServer = {
 const DISCOVERY_PORT = 32414
 const SEARCH_MESSAGE = 'M-SEARCH * HTTP/1.0\r\n\r\n'
 const LOG_FILE = path.join(process.cwd(), 'logs', 'matinee-plex.log')
+
+// The media server holding the Plex library, and the volume the library lives
+// on. `df` over SSH is the only reliable source of true free space — Plex's API
+// reports library/media stats, not disk-free.
+const MEDIA_SSH_HOST = 'shaunandrews@media.local'
+const MEDIA_LIBRARY_PATH = '/Users/shaunandrews/Documents'
+const STORAGE_CACHE_MS = 60_000
+
+const execFileAsync = promisify(execFile)
+
+type ServerStorage = {
+  total: number
+  used: number
+  free: number
+  percentUsed: number
+}
+
+let storageCache: { value: ServerStorage; at: number } | null = null
 
 function plexDevMiddleware(): Connect.NextHandleFunction {
   return (request, response, next) => {
@@ -53,6 +73,11 @@ async function handleApiRequest(request: IncomingMessage, response: ServerRespon
 
   if (url.pathname === '/api/plex') {
     await proxyPlexRequest(request, url, response)
+    return
+  }
+
+  if (url.pathname === '/api/storage') {
+    await reportServerStorage(response)
     return
   }
 
@@ -181,9 +206,10 @@ async function proxyPlexRequest(request: IncomingMessage, url: URL, response: Se
     headers.set('Range', request.headers.range)
   }
 
+  const method = request.method === 'HEAD' || request.method === 'DELETE' ? request.method : 'GET'
   const plexResponse = await fetch(target, {
     headers,
-    method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+    method,
   })
 
   void writePlaybackLog({
@@ -239,6 +265,70 @@ async function proxyPlexRequest(request: IncomingMessage, url: URL, response: Se
   }
 
   Readable.fromWeb(plexResponse.body).pipe(response)
+}
+
+async function reportServerStorage(response: ServerResponse) {
+  if (storageCache && Date.now() - storageCache.at < STORAGE_CACHE_MS) {
+    sendJson(response, 200, storageCache.value)
+    return
+  }
+
+  try {
+    const { stdout } = await execFileAsync(
+      'ssh',
+      ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', MEDIA_SSH_HOST, 'df', '-k', MEDIA_LIBRARY_PATH],
+      { timeout: 10_000 },
+    )
+
+    const storage = parseDfOutput(stdout)
+
+    if (!storage) {
+      sendJson(response, 502, { error: 'Could not parse disk usage from the media server.' })
+      return
+    }
+
+    storageCache = { value: storage, at: Date.now() }
+    sendJson(response, 200, storage)
+  } catch (error) {
+    sendJson(response, 502, {
+      error: error instanceof Error ? error.message : 'Could not reach the media server.',
+    })
+  }
+}
+
+// Parse the data row of `df -k` (1024-byte blocks). Columns:
+// Filesystem 1024-blocks Used Available Capacity ... Mounted-on
+function parseDfOutput(stdout: string): ServerStorage | null {
+  const dataLine = stdout
+    .trim()
+    .split('\n')
+    .find((line, index) => index > 0 && line.trim().length > 0)
+
+  if (!dataLine) {
+    return null
+  }
+
+  const columns = dataLine.trim().split(/\s+/)
+  const blocks = Number(columns[1])
+  const used = Number(columns[2])
+  const available = Number(columns[3])
+
+  if (!Number.isFinite(blocks) || !Number.isFinite(used) || !Number.isFinite(available)) {
+    return null
+  }
+
+  const KIB = 1024
+  // Derive percent from used vs. (used + available) so it reflects usable space,
+  // matching how the Capacity column is computed (macOS reserves some of total).
+  const usable = used + available
+  const percentUsed = usable > 0 ? Math.round((used / usable) * 100) : 0
+
+  return {
+    total: blocks * KIB,
+    used: used * KIB,
+    free: available * KIB,
+    percentUsed,
+  }
 }
 
 async function logClientEvent(request: IncomingMessage, response: ServerResponse) {
@@ -363,6 +453,22 @@ function sendJson(response: ServerResponse, statusCode: number, body: object) {
 
 // https://vite.dev/config/
 export default defineConfig({
+  // Bind to the LAN so the app is reachable from a phone on the same network.
+  // allowedHosts: true lets the .local hostname through Vite's host check.
+  // Port 3111 is reserved for matinee via Port Keeper (portman); strictPort
+  // makes Vite fail loudly instead of drifting to another port on a conflict.
+  server: {
+    host: true,
+    port: 3111,
+    strictPort: true,
+    allowedHosts: true,
+  },
+  preview: {
+    host: true,
+    port: 3111,
+    strictPort: true,
+    allowedHosts: true,
+  },
   plugins: [
     vue(),
     {

@@ -80,4 +80,51 @@ const emit = defineEmits<{
   height: 2.5rem;
 }
 
+@media (max-width: 640px) {
+  .topbar {
+    flex-wrap: wrap;
+    row-gap: var(--space-s);
+    min-height: 0;
+  }
+
+  /* Pull the library tabs out of absolute centering (which overflows on a
+     phone) and onto their own full-width, horizontally scrollable row. */
+  .topbar-center {
+    position: static;
+    inset: auto;
+    order: 3;
+    width: 100%;
+    max-width: 100%;
+    transform: none;
+  }
+
+  .libraries {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    /* Keep over-scroll from triggering back-nav, and let tabs snap so the active
+       one doesn't come to rest half-clipped at the row edge. */
+    overscroll-behavior-x: contain;
+    scroll-padding-inline: var(--space-s);
+    scroll-snap-type: x proximity;
+  }
+
+  .libraries :deep(.button) {
+    scroll-snap-align: start;
+  }
+
+  /* Brand stays top-left; search + disk badge fill the rest of row one. */
+  .topbar-end {
+    order: 2;
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: flex-end;
+  }
+
+  .topbar-end :deep(.search-input-shell) {
+    width: auto;
+    flex: 1 1 auto;
+  }
+}
 </style>

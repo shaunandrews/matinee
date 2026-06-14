@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import {
+  deleteMediaItem,
   discoverPlexServers,
   fetchChildren,
   fetchCollectionChildren,
@@ -26,9 +27,11 @@ import ConnectView from './components/ConnectView.vue'
 import LibraryView from './components/LibraryView.vue'
 import ChatBubble from './components/ChatBubble.vue'
 import ChatPanel from './components/ChatPanel.vue'
+import ConfirmDialog from './components/ConfirmDialog.vue'
 import { useFloatingPanel } from './composables/useFloatingPanel'
 import { useNowPlaying } from './composables/useNowPlaying'
 import { usePlexProgress } from './composables/usePlexProgress'
+import { formatBytes, itemFileSize } from './utils/media'
 
 const STORAGE_KEY = 'matinee.plexConnection'
 const UI_STORAGE_KEY = 'matinee.uiState'
@@ -94,6 +97,9 @@ const isLoadingLibrary = ref(false)
 const isLoadingGlobalSearch = ref(false)
 const isLoadingShow = ref(false)
 const error = ref('')
+const pendingDelete = ref<PlexMediaItem | null>(null)
+const isDeleting = ref(false)
+const deleteError = ref('')
 const playbackDecision = ref<PlexTranscodeDecision | null>(null)
 const floatingPlayer = useFloatingPanel()
 const playbackProgress = ref<PlaybackProgress>({ currentTime: 0, duration: 0, paused: true })
@@ -202,6 +208,43 @@ const nextUpRemainingSeconds = computed(() => {
   return remaining > 0 && remaining <= NEXT_UP_WINDOW_SECONDS ? remaining : 0
 })
 const shouldShowNextUp = computed(() => nextUpRemainingSeconds.value > 0)
+
+const deleteDialogTitle = computed(() =>
+  pendingDelete.value ? `Delete “${describeDeleteTarget(pendingDelete.value)}”?` : '',
+)
+const deleteDialogMessage = computed(() => {
+  const item = pendingDelete.value
+
+  if (!item) {
+    return ''
+  }
+
+  const subject =
+    {
+      movie: 'the movie file',
+      episode: "this episode's file",
+      season: 'every episode in this season',
+      show: 'this show and all of its episodes',
+    }[item.type] ?? 'this item'
+  const size = itemFileSize(item)
+  const freed = size > 0 ? ` and frees about ${formatBytes(size)}` : ''
+
+  return `This permanently deletes ${subject} from your media server${freed}. This can't be undone.`
+})
+
+// A human label for the confirmation, qualifying episodes and seasons with their
+// show so "Delete Episode 3?" is never ambiguous.
+function describeDeleteTarget(item: PlexMediaItem) {
+  if (item.type === 'episode' && item.grandparentTitle) {
+    return `${item.grandparentTitle} – ${item.title}`
+  }
+
+  if (item.type === 'season' && item.parentTitle) {
+    return `${item.parentTitle} – ${item.title}`
+  }
+
+  return item.title
+}
 
 function addLog(entry: Omit<PlexLogEntry, 'id' | 'timestamp'>) {
   const timestamp = new Date().toLocaleTimeString()
@@ -1005,6 +1048,83 @@ async function afterProgressMutation(item: PlexMediaItem) {
   await loadOnDeck()
 }
 
+function requestDelete(item: PlexMediaItem) {
+  deleteError.value = ''
+  pendingDelete.value = item
+}
+
+function cancelDelete() {
+  if (isDeleting.value) {
+    return
+  }
+
+  pendingDelete.value = null
+  deleteError.value = ''
+}
+
+async function confirmDelete() {
+  const item = pendingDelete.value
+
+  if (!item || isDeleting.value) {
+    return
+  }
+
+  isDeleting.value = true
+  deleteError.value = ''
+
+  try {
+    await deleteMediaItem(connection.value, item.ratingKey)
+    removeDeletedItem(item)
+    pendingDelete.value = null
+  } catch (err) {
+    deleteError.value = friendlyError(err)
+  } finally {
+    isDeleting.value = false
+  }
+}
+
+// Surgically drop a just-deleted item from every in-memory collection so the UI
+// reflects the deletion without a full reload. Works for movies, shows, seasons,
+// and episodes — the Plex DELETE accepts any of their ratingKeys.
+function removeDeletedItem(item: PlexMediaItem) {
+  const ratingKey = item.ratingKey
+  const without = <T extends { ratingKey: string }>(items: T[]) =>
+    items.filter((candidate) => candidate.ratingKey !== ratingKey)
+
+  mediaItems.value = without(mediaItems.value)
+  allMediaItems.value = without(allMediaItems.value)
+  onDeck.value = without(onDeck.value)
+  collections.value = without(collections.value)
+  collectionItems.value = without(collectionItems.value)
+  libraryItemsByKey.value = Object.fromEntries(
+    Object.entries(libraryItemsByKey.value).map(([key, items]) => [key, without(items)]),
+  )
+  collectionItemsByKey.forEach((items, key) => collectionItemsByKey.set(key, without(items)))
+
+  // Drop a deleted season wholesale; drop a deleted episode from whichever season
+  // still lists it. Applies to the open show and any cached show.
+  const pruneGroups = (groups: SeasonGroup[]) =>
+    groups
+      .filter((group) => group.season.ratingKey !== ratingKey)
+      .map((group) => ({ ...group, episodes: without(group.episodes) }))
+
+  selectedShowSeasons.value = pruneGroups(selectedShowSeasons.value)
+  seasonGroupsByShowKey.forEach((groups, key) => seasonGroupsByShowKey.set(key, pruneGroups(groups)))
+  // If a whole show was deleted, forget its cached seasons entirely.
+  seasonGroupsByShowKey.delete(ratingKey)
+
+  // Stop playback if the thing being played was just deleted.
+  if (nowPlaying.item.value?.ratingKey === ratingKey) {
+    stopPlayback()
+  }
+
+  // Close the detail modal when its subject no longer exists.
+  if (selectedItem.value?.ratingKey === ratingKey) {
+    selectedItem.value = null
+    selectedShowSeasons.value = []
+  }
+}
+
 function updatePlaybackProgress(progress: PlaybackProgress) {
   playbackProgress.value = progress
   plexProgress.report(nowPlaying.item.value, progress)
@@ -1170,6 +1290,7 @@ function friendlyError(err: unknown) {
     @mark-watched="markItemWatched"
     @mark-unwatched="markItemUnwatched"
     @clear-resume="clearItemResume"
+    @delete-item="requestDelete"
     @shuffle="shuffleShow"
     @player-drag-start="floatingPlayer.startDrag"
     @player-resize-start="floatingPlayer.startResize"
@@ -1184,4 +1305,15 @@ function friendlyError(err: unknown) {
 
   <ChatBubble />
   <ChatPanel />
+
+  <ConfirmDialog
+    v-if="pendingDelete"
+    :title="deleteDialogTitle"
+    :message="deleteDialogMessage"
+    :busy="isDeleting"
+    :error-message="deleteError"
+    confirm-label="Delete"
+    @confirm="confirmDelete"
+    @cancel="cancelDelete"
+  />
 </template>

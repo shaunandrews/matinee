@@ -16,6 +16,8 @@ import LibraryGrid from './LibraryGrid.vue'
 import MediaDetails from './MediaDetails.vue'
 import NowPlayingPanel from './NowPlayingPanel.vue'
 import TopBar from './TopBar.vue'
+import DiskStatus from './DiskStatus.vue'
+import { useBodyScrollLock } from '../composables/useBodyScrollLock'
 
 type CardRect = {
   left: number
@@ -86,6 +88,7 @@ const emit = defineEmits<{
   markWatched: [item: PlexMediaItem]
   markUnwatched: [item: PlexMediaItem]
   clearResume: [item: PlexMediaItem]
+  deleteItem: [item: PlexMediaItem]
   shuffle: [item: PlexMediaItem]
   playerDragStart: [event: PointerEvent]
   playerResizeStart: [corner: 'nw' | 'ne' | 'sw' | 'se', event: PointerEvent]
@@ -108,6 +111,10 @@ const modalCoverStyle = computed(() => ({
     ? `url(${props.selectedThumb})`
     : undefined,
 }))
+
+// The details modal is a full-viewport overlay, so lock the library behind it
+// (every viewport) while it's open.
+useBodyScrollLock(computed(() => Boolean(props.selectedItem)))
 
 watch(
   () => props.selectedItem?.ratingKey,
@@ -335,7 +342,11 @@ function shouldReduceMotion() {
           :is-search-disabled="!libraries.length"
           @select-library="emit('selectLibrary', $event)"
           @update-query="emit('updateQuery', $event)"
-        />
+        >
+          <template #end>
+            <DiskStatus />
+          </template>
+        </TopBar>
 
         <div v-if="!isSearching" class="grid-controls hstack items-center gap-m flex-wrap justify-between w-full">
           <nav v-if="activeCollection" class="breadcrumb hstack items-center gap-s min-w-0" aria-label="Collection">
@@ -446,7 +457,7 @@ function shouldReduceMotion() {
 
         <section
           ref="modalPanel"
-          class="details-modal overflow-auto rounded-l p-xl"
+          class="details-modal rounded-l"
           :class="{ closing: isClosing }"
           :style="modalCoverStyle"
           aria-modal="true"
@@ -475,6 +486,7 @@ function shouldReduceMotion() {
             @mark-watched="emit('markWatched', $event)"
             @mark-unwatched="emit('markUnwatched', $event)"
             @clear-resume="emit('clearResume', $event)"
+            @delete-item="emit('deleteItem', $event)"
             @shuffle="emit('shuffle', selectedItem)"
           />
         </section>
@@ -486,6 +498,17 @@ function shouldReduceMotion() {
 <style scoped>
 .shell {
   min-height: 100svh;
+}
+
+/* Keep content clear of the notch/home bar when installed to the home screen,
+   and clear of the floating chat FAB at the bottom. */
+@media (max-width: 640px) {
+  .content {
+    padding-top: calc(var(--space-xl) + env(safe-area-inset-top));
+    padding-bottom: calc(var(--space-2xl) + env(safe-area-inset-bottom));
+    padding-left: calc(var(--space-l) + env(safe-area-inset-left));
+    padding-right: calc(var(--space-l) + env(safe-area-inset-right));
+  }
 }
 
 .modal-layer {
@@ -513,6 +536,17 @@ function shouldReduceMotion() {
   display: flex;
   width: 100%;
   height: 100%;
+  /* Vertical scroll only, and don't let over-scroll chain to the library behind. */
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Pad with the larger of the design spacing or the device safe-area inset, so
+     content and the Close button clear the notch/home bar in the installed PWA.
+     env() is 0 on desktop, so this stays at --space-xl there. */
+  padding: max(var(--space-xl), env(safe-area-inset-top))
+    max(var(--space-xl), env(safe-area-inset-right))
+    max(var(--space-xl), env(safe-area-inset-bottom))
+    max(var(--space-xl), env(safe-area-inset-left));
   border: 1px solid var(--color-chrome-border);
   background: var(--color-chrome-bg);
   background-position: top center;
@@ -548,8 +582,8 @@ function shouldReduceMotion() {
 
 .modal-close {
   position: absolute;
-  top: var(--space-m);
-  right: var(--space-m);
+  top: max(var(--space-m), env(safe-area-inset-top));
+  right: max(var(--space-m), env(safe-area-inset-right));
   z-index: 1;
   border: 1px solid var(--color-chrome-border);
   background: var(--color-chrome-bg);
@@ -568,7 +602,10 @@ function shouldReduceMotion() {
   }
 
   .details-modal {
-    padding: var(--space-l);
+    padding: max(var(--space-l), env(safe-area-inset-top))
+      max(var(--space-l), env(safe-area-inset-right))
+      max(var(--space-l), env(safe-area-inset-bottom))
+      max(var(--space-l), env(safe-area-inset-left));
   }
 }
 
