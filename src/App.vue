@@ -25,8 +25,6 @@ import {
 } from './plex'
 import ConnectView from './components/ConnectView.vue'
 import LibraryView from './components/LibraryView.vue'
-import ChatBubble from './components/ChatBubble.vue'
-import ChatPanel from './components/ChatPanel.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import { useFloatingPanel } from './composables/useFloatingPanel'
 import { useNowPlaying } from './composables/useNowPlaying'
@@ -186,9 +184,6 @@ const isSelectedShuffling = computed(
 const selectedMedia = computed(() => selectedItem.value?.media[0])
 const selectedPart = computed(() => selectedMedia.value?.parts[0])
 const selectedThumb = computed(() => makePlexResourceUrl(connection.value, selectedItem.value?.thumb))
-const selectedPlaybackMode = computed<'direct' | 'transcode'>(() =>
-  selectedIsPlayable.value ? 'transcode' : 'direct',
-)
 const isEmbeddedElectronBrowser = computed(() => /Electron\/|Code\//.test(navigator.userAgent))
 const externalBrowserUrl = computed(() => {
   const url = new URL(window.location.href)
@@ -1257,7 +1252,6 @@ function friendlyError(err: unknown) {
     :selected-is-playable="selectedIsPlayable"
     :is-selected-now-playing="isSelectedNowPlaying"
     :is-selected-shuffling="isSelectedShuffling"
-    :selected-playback-mode="selectedPlaybackMode"
     :selected-show-seasons="selectedShowSeasons"
     :is-loading-library="isLoadingLibrary || isLoadingGlobalSearch || isLoadingCollections || isLoadingCollectionItems"
     :is-loading-show="isLoadingShow"
@@ -1302,9 +1296,6 @@ function friendlyError(err: unknown) {
     @restart-stream="restartPlaybackStream"
     @stop-playback="stopPlayback"
   />
-
-  <ChatBubble />
-  <ChatPanel />
 
   <ConfirmDialog
     v-if="pendingDelete"

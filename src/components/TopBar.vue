@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ToggleGroupItem, ToggleGroupRoot } from 'reka-ui'
 import type { PlexLibrarySection } from '../plex'
 import Button from './Button.vue'
 import SearchInput from './SearchInput.vue'
@@ -14,6 +15,14 @@ const emit = defineEmits<{
   selectLibrary: [key: string]
   updateQuery: [query: string]
 }>()
+
+// A toggle group can emit undefined when the active item is clicked again;
+// a library must always stay selected, so ignore deselections.
+function onLibraryChange(key: unknown) {
+  if (typeof key === 'string' && key) {
+    emit('selectLibrary', key)
+  }
+}
 </script>
 
 <template>
@@ -25,19 +34,20 @@ const emit = defineEmits<{
     </div>
 
     <div class="topbar-center">
-      <nav class="libraries hstack flex-wrap gap-s justify-center" aria-label="Libraries" role="tablist">
-        <Button
-          v-for="library in libraries"
-          :key="library.key"
-          :class="[{ active: library.key === selectedLibraryKey }]"
-          :aria-selected="library.key === selectedLibraryKey"
-          role="tab"
-          type="button"
-          @click="emit('selectLibrary', library.key)"
-        >
-          <span>{{ library.title }}</span>
-        </Button>
-      </nav>
+      <ToggleGroupRoot
+        as="nav"
+        type="single"
+        class="libraries hstack flex-wrap gap-s justify-center"
+        aria-label="Libraries"
+        :model-value="selectedLibraryKey"
+        @update:model-value="onLibraryChange"
+      >
+        <ToggleGroupItem v-for="library in libraries" :key="library.key" :value="library.key" as-child>
+          <Button>
+            <span>{{ library.title }}</span>
+          </Button>
+        </ToggleGroupItem>
+      </ToggleGroupRoot>
     </div>
 
     <div class="topbar-end hstack items-center gap-m">
@@ -78,6 +88,10 @@ const emit = defineEmits<{
 .brand {
   width: 2.5rem;
   height: 2.5rem;
+}
+
+.libraries :deep(.button[data-state='on']) {
+  background: var(--color-chrome-hover);
 }
 
 @media (max-width: 640px) {

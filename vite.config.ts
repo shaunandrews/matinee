@@ -8,7 +8,6 @@ import { promisify } from 'node:util'
 import type { Connect } from 'vite'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import { handleChat, handleChatHistory, handleChatReset } from './server/chat.ts'
 
 type DiscoveredPlexServer = {
   name: string
@@ -78,21 +77,6 @@ async function handleApiRequest(request: IncomingMessage, response: ServerRespon
 
   if (url.pathname === '/api/storage') {
     await reportServerStorage(response)
-    return
-  }
-
-  if (url.pathname === '/api/chat') {
-    await handleChat(request, response)
-    return
-  }
-
-  if (url.pathname === '/api/chat/history') {
-    await handleChatHistory(request, response)
-    return
-  }
-
-  if (url.pathname === '/api/chat/reset') {
-    await handleChatReset(request, response)
     return
   }
 

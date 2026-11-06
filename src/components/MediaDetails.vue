@@ -1,5 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import {
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRoot,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Toggle,
+  ToggleGroupItem,
+  ToggleGroupRoot,
+} from 'reka-ui'
 import type { PlexConnection, PlexMediaItem, PlexMedia, PlexMediaPart } from '../plex'
 import { makePlexResourceUrl } from '../plex'
 import { formatDuration, formatTimecode, isWatched, resumeFraction } from '../utils/media'
@@ -20,7 +30,6 @@ const props = defineProps<{
   isPlayable: boolean
   isNowPlaying: boolean
   isShuffling: boolean
-  playbackMode: 'direct' | 'transcode'
   seasons: SeasonGroup[]
   isLoadingShow: boolean
 }>()
@@ -44,6 +53,79 @@ const canResume = computed(
   () => props.isPlayable && !itemWatched.value && resumeOffsetMs.value > RESUME_PROMPT_THRESHOLD_MS,
 )
 const resumeLabel = computed(() => `Resume ${formatTimecode(resumeOffsetMs.value)}`)
+
+// Passive state next to the meta line, so watched-ness doesn't have to be
+// inferred from which actions are offered.
+const remainingLabel = computed(() => {
+  if (resumeFraction(props.item) <= 0) {
+    return ''
+  }
+
+  const remainingMs = Math.max(Number(props.item.duration) - resumeOffsetMs.value, 60_000)
+
+  return `${formatDuration(String(remainingMs))} left`
+})
+
+const showProgressLabel = computed(() => {
+  if (props.item.type !== 'show') {
+    return ''
+  }
+
+  const leaf = Number(props.item.leafCount) || 0
+  const viewed = Number(props.item.viewedLeafCount) || 0
+
+  if (!leaf || !viewed || viewed >= leaf) {
+    return ''
+  }
+
+  return `${viewed} of ${leaf} watched`
+})
+
+// The show's "up next" episode: an in-progress episode wins, then the first
+// unwatched one. A fully-watched show starts again from the beginning.
+const nextEpisode = computed(() => {
+  const episodes = props.seasons.flatMap((group) => group.episodes)
+
+  if (!episodes.length) {
+    return undefined
+  }
+
+  return (
+    episodes.find((episode) => !isWatched(episode) && (Number(episode.viewOffset) || 0) > 0) ??
+    episodes.find((episode) => !isWatched(episode)) ??
+    episodes[0]
+  )
+})
+
+const nextEpisodeResumes = computed(() => {
+  const episode = nextEpisode.value
+
+  return Boolean(episode && !isWatched(episode) && (Number(episode.viewOffset) || 0) > 0)
+})
+
+const nextEpisodeLabel = computed(() => {
+  const episode = nextEpisode.value
+
+  if (!episode) {
+    return ''
+  }
+
+  const code = [
+    episode.parentIndex ? `S${episode.parentIndex}` : '',
+    episode.index ? `E${episode.index}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const verb = nextEpisodeResumes.value ? 'Resume' : 'Play'
+
+  return code ? `${verb} ${code}` : verb
+})
+
+function playNextEpisode() {
+  if (nextEpisode.value) {
+    emit('playItem', nextEpisode.value, nextEpisodeResumes.value)
+  }
+}
 
 function episodeWatched(episode: PlexMediaItem) {
   return isWatched(episode)
@@ -80,6 +162,14 @@ watch(
   { immediate: true },
 )
 
+// A toggle group can emit undefined when the active item is clicked again;
+// a season must always stay selected, so ignore deselections.
+function onSeasonChange(key: unknown) {
+  if (typeof key === 'string' && key) {
+    selectedSeasonKey.value = key
+  }
+}
+
 function episodeThumb(episode: PlexMediaItem) {
   return makePlexResourceUrl(
     props.connection,
@@ -90,121 +180,179 @@ function episodeThumb(episode: PlexMediaItem) {
 
 <template>
   <article class="details grid gap-xl items-start min-w-0">
-    <div class="art">
-      <img v-if="thumb" class="w-full" :src="thumb" :alt="`${item.title} poster`" />
+    <div class="art" :style="thumb ? { '--cover-art': `url(${thumb})` } : undefined">
+      <img v-if="thumb" class="w-full rounded-s" :src="thumb" :alt="`${item.title} poster`" />
     </div>
 
     <div class="details-copy grid gap-m min-w-0 self-start rounded-s p-l">
-      <div class="details-header hstack items-start gap-l justify-between min-w-0">
-        <div class="title-block min-w-0">
-          <p class="eyebrow mb-xs">{{ item.type }}</p>
-          <h2>{{ item.title }}</h2>
-          <p class="meta">{{ [item.year, formatDuration(item.duration)].filter(Boolean).join(' / ') }}</p>
-        </div>
+      <div class="title-block min-w-0">
+        <p class="eyebrow mb-xs">{{ item.type }}</p>
+        <h2>{{ item.title }}</h2>
+        <p class="meta hstack items-center gap-s flex-wrap">
+          {{ [item.year, formatDuration(item.duration)].filter(Boolean).join(' / ') }}
 
-        <div v-if="isPlayable" class="play-actions hstack items-center gap-xs flex-none">
+          <span v-if="itemWatched" class="status-pill hstack items-center gap-2xs">
+            <Icon name="check-lg" />
+            Watched
+          </span>
+          <span v-else-if="remainingLabel" class="status-pill in-progress hstack items-center gap-2xs">
+            {{ remainingLabel }}
+          </span>
+          <span v-else-if="showProgressLabel" class="status-pill hstack items-center gap-2xs">
+            {{ showProgressLabel }}
+          </span>
+        </p>
+      </div>
+
+      <div class="action-bar hstack items-center gap-xs flex-wrap">
+        <template v-if="isPlayable">
           <template v-if="canResume && !isNowPlaying">
-            <Button class="play-button px-s py-xs" type="button" @click="emit('play', true)">
+            <Button class="play-button hstack items-center gap-xs" type="button" @click="emit('play', true)">
+              <Icon name="play-fill" />
               {{ resumeLabel }}
             </Button>
-            <Button class="secondary-action px-s py-xs" type="button" @click="emit('play', false)">
+            <Button
+              class="secondary-action hstack items-center gap-2xs px-s py-xs"
+              type="button"
+              @click="emit('play', false)"
+            >
+              <Icon name="arrow-counterclockwise" />
               Start over
             </Button>
           </template>
           <Button
             v-else
-            class="play-button px-s py-xs"
+            class="play-button hstack items-center gap-xs"
             type="button"
             :disabled="isNowPlaying"
             @click="emit('play', false)"
           >
+            <Icon name="play-fill" />
             {{ isNowPlaying ? 'Playing' : 'Play' }}
           </Button>
-        </div>
+        </template>
 
-        <Button
-          v-else-if="item.type === 'show'"
-          :class="['play-button hstack items-center gap-xs flex-none px-s py-xs', { active: isShuffling }]"
-          type="button"
-          :aria-pressed="isShuffling"
-          @click="emit('shuffle')"
-        >
-          <Icon name="shuffle" />
-          {{ isShuffling ? 'Shuffling' : 'Shuffle' }}
-        </Button>
+        <template v-else-if="item.type === 'show'">
+          <Button
+            v-if="nextEpisode"
+            class="play-button hstack items-center gap-xs"
+            type="button"
+            @click="playNextEpisode"
+          >
+            <Icon name="play-fill" />
+            {{ nextEpisodeLabel }}
+          </Button>
+
+          <Toggle :model-value="isShuffling" as-child @update:model-value="emit('shuffle')">
+            <Button
+              :class="['secondary-action hstack items-center gap-2xs px-s py-xs', { active: isShuffling }]"
+              type="button"
+              :aria-label="isShuffling ? 'Stop shuffling' : 'Shuffle'"
+            >
+              <Icon name="shuffle" />
+              <template v-if="!nextEpisode">{{ isShuffling ? 'Shuffling' : 'Shuffle' }}</template>
+            </Button>
+          </Toggle>
+        </template>
+
+        <DropdownMenuRoot>
+          <DropdownMenuTrigger as-child>
+            <Button class="secondary-action px-s py-xs" type="button" aria-label="More actions">
+              <Icon name="three-dots" />
+            </Button>
+          </DropdownMenuTrigger>
+
+          <DropdownMenuContent class="menu-content rounded-s" align="start" :side-offset="6">
+            <DropdownMenuItem
+              v-if="itemWatched"
+              class="menu-item hstack items-center gap-2xs rounded-s"
+              @select="emit('markUnwatched', item)"
+            >
+              <Icon name="eye-slash" />
+              Mark unwatched
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              v-else
+              class="menu-item hstack items-center gap-2xs rounded-s"
+              @select="emit('markWatched', item)"
+            >
+              <Icon name="check-lg" />
+              Mark watched
+            </DropdownMenuItem>
+
+            <DropdownMenuItem
+              v-if="resumeOffsetMs > 0 && !itemWatched"
+              class="menu-item hstack items-center gap-2xs rounded-s"
+              @select="emit('clearResume', item)"
+            >
+              <Icon name="x-circle" />
+              Clear progress
+            </DropdownMenuItem>
+
+            <DropdownMenuSeparator class="menu-separator" />
+
+            <DropdownMenuItem
+              class="menu-item danger hstack items-center gap-2xs rounded-s"
+              @select="emit('deleteItem', item)"
+            >
+              <Icon name="trash" />
+              Delete&hellip;
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenuRoot>
       </div>
 
       <p v-if="item.summary" class="summary">{{ item.summary }}</p>
-
-      <div class="watch-controls hstack items-center gap-xs flex-wrap">
-        <Button
-          v-if="itemWatched"
-          class="watch-control hstack items-center gap-2xs px-s py-xs"
-          type="button"
-          @click="emit('markUnwatched', item)"
-        >
-          <Icon name="eye-slash" />
-          Mark unwatched
-        </Button>
-        <Button
-          v-else
-          class="watch-control hstack items-center gap-2xs px-s py-xs"
-          type="button"
-          @click="emit('markWatched', item)"
-        >
-          <Icon name="check-lg" />
-          Mark watched
-        </Button>
-
-        <Button
-          v-if="resumeOffsetMs > 0 && !itemWatched"
-          class="watch-control hstack items-center gap-2xs px-s py-xs"
-          type="button"
-          @click="emit('clearResume', item)"
-        >
-          <Icon name="x-circle" />
-          Clear resume
-        </Button>
-
-        <Button
-          class="watch-control delete-control hstack items-center gap-2xs px-s py-xs"
-          type="button"
-          @click="emit('deleteItem', item)"
-        >
-          <Icon name="trash" />
-          Delete
-        </Button>
-      </div>
     </div>
 
     <section v-if="item.type === 'show'" class="episode-browser grid gap-l rounded-s mt-l p-l">
       <p v-if="isLoadingShow" class="hint">Loading seasons and episodes...</p>
 
       <template v-else-if="seasons.length">
-        <nav class="season-nav hstack gap-s overflow-x-auto pb-xs" aria-label="Seasons">
-          <Button
+        <ToggleGroupRoot
+          as="nav"
+          type="single"
+          class="season-nav hstack gap-s overflow-x-auto pb-xs"
+          aria-label="Seasons"
+          :model-value="selectedSeason?.season.ratingKey"
+          @update:model-value="onSeasonChange"
+        >
+          <ToggleGroupItem
             v-for="group in seasons"
             :key="group.season.ratingKey"
-            :aria-selected="group.season.ratingKey === selectedSeason?.season.ratingKey"
-            :class="['flex-none whitespace-nowrap px-s py-xs', { active: group.season.ratingKey === selectedSeason?.season.ratingKey }]"
-            role="tab"
-            type="button"
-            @click="selectedSeasonKey = group.season.ratingKey"
+            :value="group.season.ratingKey"
+            as-child
           >
-            {{ group.season.title }}
-          </Button>
-        </nav>
+            <Button class="flex-none whitespace-nowrap px-s py-xs">
+              {{ group.season.title }}
+            </Button>
+          </ToggleGroupItem>
+        </ToggleGroupRoot>
 
         <div v-if="selectedSeason" class="season-toolbar hstack items-center justify-between gap-m flex-wrap">
           <span class="season-meta">{{ selectedSeason.episodes.length }} episodes</span>
-          <Button
-            class="delete-control hstack items-center gap-2xs px-s py-xs"
-            type="button"
-            @click="emit('deleteItem', selectedSeason.season)"
-          >
-            <Icon name="trash" />
-            Delete season
-          </Button>
+
+          <DropdownMenuRoot>
+            <DropdownMenuTrigger as-child>
+              <Button
+                class="secondary-action px-s py-xs"
+                type="button"
+                :aria-label="`${selectedSeason.season.title} actions`"
+              >
+                <Icon name="three-dots" />
+              </Button>
+            </DropdownMenuTrigger>
+
+            <DropdownMenuContent class="menu-content rounded-s" align="end" :side-offset="6">
+              <DropdownMenuItem
+                class="menu-item danger hstack items-center gap-2xs rounded-s"
+                @select="emit('deleteItem', selectedSeason.season)"
+              >
+                <Icon name="trash" />
+                Delete season&hellip;
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenuRoot>
         </div>
 
         <div v-if="selectedSeason" class="season-group grid gap-m">
@@ -263,12 +411,43 @@ function episodeThumb(episode: PlexMediaItem) {
 }
 
 .art {
+  position: relative;
   background-image: none !important;
 }
 
+/* An ambient glow cast by the poster itself: the same art, blurred and let
+   bleed past the edges, sitting behind the lifted print. */
+.art::before {
+  content: '';
+  position: absolute;
+  inset: 6% -6% -4%;
+  background-image: var(--cover-art);
+  background-position: center;
+  background-size: cover;
+  filter: blur(28px) saturate(1.4);
+  opacity: 0.6;
+  transition: opacity 0.15s ease;
+}
+
+/* While the modal closes, the poster flies back to its grid card: lift it
+   above the fading glass cards and drop its glow so only the print travels. */
+.closing .art {
+  z-index: 1;
+}
+
+.closing .art::before {
+  opacity: 0;
+}
+
 .art img {
+  position: relative;
   aspect-ratio: 2 / 3;
   object-fit: cover;
+  outline: 1px solid color-mix(in srgb, var(--color-chrome-fg) 15%, transparent);
+  outline-offset: -1px;
+  box-shadow:
+    0 1rem 2.5rem rgb(0 0 0 / 40%),
+    0 0.25rem 0.75rem rgb(0 0 0 / 25%);
 }
 
 .details-copy {
@@ -293,9 +472,78 @@ h2 {
   color: var(--color-chrome-fg-muted);
 }
 
+.status-pill {
+  padding: 0.125rem var(--space-xs);
+  border: 1px solid var(--color-chrome-border);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-xs);
+}
+
+/* In-progress reads in the same accent as the resume bars. */
+.status-pill.in-progress {
+  border-color: color-mix(in srgb, var(--color-progress) 50%, transparent);
+  color: var(--color-progress);
+}
+
 .summary {
   max-width: 72ch;
   line-height: var(--line-height-readable);
+}
+
+/* The one filled button on the screen: playing is the primary action. */
+.play-button.button {
+  border: 1px solid var(--color-chrome-fg);
+  background: var(--color-chrome-fg);
+  color: var(--color-chrome-bg);
+}
+
+.play-button.button:hover:not(:disabled),
+.play-button.button:focus-visible {
+  background: color-mix(in srgb, var(--color-chrome-fg) 85%, var(--color-chrome-bg));
+}
+
+.secondary-action.button {
+  border: 1px solid var(--color-chrome-border);
+  background: var(--color-chrome-bg);
+  color: var(--color-chrome-fg);
+}
+
+.secondary-action.button:hover,
+.secondary-action.button:focus-visible {
+  border-color: var(--color-chrome-fg);
+}
+
+/* Menu styles pierce the scope: reka nests the content inside its popper
+   wrapper, so the classed element doesn't carry this component's scope attr. */
+:deep(.menu-content) {
+  z-index: 11;
+  min-width: 11rem;
+  padding: var(--space-2xs);
+  border: 1px solid var(--color-chrome-border);
+  background: var(--color-chrome-bg);
+  box-shadow: 0 0.75rem 2rem rgb(0 0 0 / 20%);
+}
+
+:deep(.menu-item) {
+  padding: var(--space-xs) var(--space-s);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+  outline: none;
+}
+
+:deep(.menu-item[data-highlighted]) {
+  background: var(--color-chrome-hover);
+}
+
+/* Destructive actions read in red, separated from the routine items. */
+:deep(.menu-item.danger) {
+  color: #e5484d;
+}
+
+:deep(.menu-separator) {
+  height: 1px;
+  margin: var(--space-2xs) 0;
+  background: var(--color-chrome-border);
 }
 
 .episode-browser {
@@ -318,7 +566,7 @@ h2 {
   color: var(--color-chrome-fg-muted);
 }
 
-.season-nav :deep(.button.active) {
+.season-nav :deep(.button[data-state='on']) {
   border-color: var(--color-chrome-fg);
   background: var(--color-chrome-fg);
   color: var(--color-chrome-bg);
@@ -376,42 +624,8 @@ h2 {
   background: var(--color-progress);
 }
 
-.watch-controls :deep(.button) {
-  border: 1px solid var(--color-chrome-border);
-  background: var(--color-chrome-bg);
-  color: var(--color-chrome-fg-muted);
-  font-size: var(--font-size-xs);
-}
-
-.watch-controls :deep(.button:hover),
-.watch-controls :deep(.button:focus-visible) {
-  border-color: var(--color-chrome-fg);
-  color: var(--color-chrome-fg);
-}
-
-/* Destructive controls read in red, and recolor their border on hover/focus
-   rather than the neutral chrome color. */
-.delete-control.button,
-.watch-controls :deep(.delete-control.button) {
-  border: 1px solid var(--color-chrome-border);
-  background: var(--color-chrome-bg);
-  color: #e5484d;
-}
-
-.delete-control.button:hover,
-.delete-control.button:focus-visible,
-.watch-controls :deep(.delete-control.button:hover),
-.watch-controls :deep(.delete-control.button:focus-visible) {
-  border-color: #e5484d;
-  color: #e5484d;
-}
-
 .season-toolbar {
   color: var(--color-chrome-fg-muted);
-  font-size: var(--font-size-xs);
-}
-
-.season-toolbar :deep(.delete-control.button) {
   font-size: var(--font-size-xs);
 }
 
@@ -442,21 +656,17 @@ h2 {
   opacity: 1;
 }
 
+/* No hover on touch devices — keep the delete affordance visible. */
+@media (hover: none) {
+  .episode-delete {
+    opacity: 1;
+  }
+}
+
 .episode-delete:hover,
 .episode-delete:focus-visible {
   border-color: #e5484d;
   background: color-mix(in srgb, #e5484d 12%, var(--color-chrome-bg));
-}
-
-.secondary-action.button {
-  border: 1px solid var(--color-chrome-border);
-  background: var(--color-chrome-bg);
-  color: var(--color-chrome-fg);
-}
-
-.secondary-action.button:hover,
-.secondary-action.button:focus-visible {
-  border-color: var(--color-chrome-fg);
 }
 
 .episode-copy strong,
@@ -481,10 +691,6 @@ h2 {
   .details {
     grid-template-columns: minmax(6rem, 8rem) minmax(0, 1fr);
     gap: var(--space-m);
-  }
-
-  .details-header {
-    display: grid;
   }
 
   .season-group :deep(.episode-row) {

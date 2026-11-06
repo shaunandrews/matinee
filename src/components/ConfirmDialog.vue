@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import {
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogOverlay,
+  AlertDialogPortal,
+  AlertDialogRoot,
+  AlertDialogTitle,
+} from 'reka-ui'
 
 const props = withDefaults(
   defineProps<{
@@ -21,57 +29,41 @@ const emit = defineEmits<{
   cancel: []
 }>()
 
-const cancelButton = ref<HTMLButtonElement | null>(null)
-
 function requestCancel() {
   if (!props.busy) {
     emit('cancel')
   }
 }
 
-function onKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
-    event.stopPropagation()
+function onOpenChange(open: boolean) {
+  if (!open) {
     requestCancel()
   }
 }
 
-onMounted(() => {
-  // Capture phase so Escape closes this dialog before any underlying handler.
-  window.addEventListener('keydown', onKeydown, true)
-  // Default focus to Cancel — the safe choice for a destructive action.
-  cancelButton.value?.focus()
-})
-
-onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onKeydown, true)
-})
+function onEscapeKeyDown(event: KeyboardEvent) {
+  if (props.busy) {
+    event.preventDefault()
+  }
+}
 </script>
 
 <template>
-  <Teleport to="body">
-    <div class="confirm-layer grid place-items-center">
-      <div class="confirm-backdrop" @click="requestCancel" />
-      <div
+  <AlertDialogRoot :open="true" @update:open="onOpenChange">
+    <AlertDialogPortal>
+      <AlertDialogOverlay class="confirm-backdrop" @click="requestCancel" />
+      <AlertDialogContent
         class="confirm-dialog grid gap-m rounded-l p-xl"
-        role="alertdialog"
-        aria-modal="true"
-        :aria-label="title"
+        @escape-key-down="onEscapeKeyDown"
       >
-        <h2 class="confirm-title">{{ title }}</h2>
-        <p class="confirm-message">{{ message }}</p>
+        <AlertDialogTitle class="confirm-title">{{ title }}</AlertDialogTitle>
+        <AlertDialogDescription class="confirm-message">{{ message }}</AlertDialogDescription>
         <p v-if="errorMessage" class="confirm-error" role="alert">{{ errorMessage }}</p>
 
         <div class="confirm-actions hstack items-center justify-end gap-s">
-          <button
-            ref="cancelButton"
-            class="confirm-button secondary px-m py-s rounded-s"
-            type="button"
-            :disabled="busy"
-            @click="requestCancel"
-          >
+          <AlertDialogCancel class="confirm-button secondary px-m py-s rounded-s" :disabled="busy">
             Cancel
-          </button>
+          </AlertDialogCancel>
           <button
             class="confirm-button danger px-m py-s rounded-s"
             type="button"
@@ -81,31 +73,29 @@ onBeforeUnmount(() => {
             {{ busy ? 'Deleting…' : confirmLabel }}
           </button>
         </div>
-      </div>
-    </div>
-  </Teleport>
+      </AlertDialogContent>
+    </AlertDialogPortal>
+  </AlertDialogRoot>
 </template>
 
 <style scoped>
-.confirm-layer {
+.confirm-backdrop {
   position: fixed;
   inset: 0;
-  /* Above every other layer (details modal is 8, chat is 1001) so a destructive
-     confirmation is always the topmost, blocking surface. */
+  /* Above every other layer (details modal is 9, floating player is 10) so a
+     destructive confirmation is always the topmost, blocking surface. */
   z-index: 2000;
-}
-
-.confirm-backdrop {
-  position: absolute;
-  inset: 0;
   background: rgb(0 0 0 / 55%);
   backdrop-filter: blur(2px);
 }
 
 .confirm-dialog {
-  position: relative;
-  z-index: 1;
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 2001;
   width: min(28rem, calc(100vw - 2rem));
+  transform: translate(-50%, -50%);
   border: 1px solid var(--color-chrome-border);
   background: var(--color-chrome-bg);
   box-shadow: 0 1rem 3rem rgb(0 0 0 / 35%);

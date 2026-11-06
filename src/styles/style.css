@@ -12,8 +12,7 @@
 html,
 body {
   /* Kill the browser's pull-to-refresh and rubber-band: an over-pull at the top
-     of the library or chat list would otherwise reload the page and wipe the
-     in-memory chat thread. */
+     of the library would otherwise reload the page mid-session. */
   overscroll-behavior-y: none;
 }
 
@@ -22,12 +21,6 @@ body {
   min-width: 320px;
   color: var(--color-chrome-fg);
   background: var(--color-chrome-bg);
-}
-
-/* Held by useBodyScrollLock while a full-screen overlay (details modal, mobile
-   chat sheet) is open, so the page behind it can't scroll underneath. */
-body.scroll-locked {
-  overflow: hidden;
 }
 
 input {

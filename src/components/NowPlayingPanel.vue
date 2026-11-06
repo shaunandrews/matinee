@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { StyleValue } from 'vue'
+import { Toggle } from 'reka-ui'
 import type { PlexLogEntry } from '../plex'
 import Button from './Button.vue'
 import PlexPlayer from './PlexPlayer.vue'
@@ -68,9 +69,11 @@ const emit = defineEmits<{
       @restart-stream="emit('restartStream', $event)"
     >
       <template #actions>
-        <Button class="px-s py-xs" type="button" :aria-pressed="isFullSize" @click="emit('fullSizeToggle')">
-          {{ isFullSize ? 'Float' : 'Full' }}
-        </Button>
+        <Toggle :model-value="isFullSize" as-child @update:model-value="emit('fullSizeToggle')">
+          <Button class="px-s py-xs" type="button">
+            {{ isFullSize ? 'Float' : 'Full' }}
+          </Button>
+        </Toggle>
         <Button class="px-s py-xs" type="button" @click="emit('stop')">Stop</Button>
       </template>
     </PlexPlayer>
@@ -91,6 +94,9 @@ const emit = defineEmits<{
 .now-playing {
   position: fixed;
   z-index: 10;
+  /* The details modal (Reka Dialog) sets pointer-events: none on the body while
+     open; the player floats above that modal by design, so re-enable it. */
+  pointer-events: auto;
   right: var(--space-l);
   bottom: var(--space-l);
   width: min(34rem, calc(100vw - (var(--space-l) * 2)));

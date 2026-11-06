@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from 'reka-ui'
 import type { PlexConnection, PlexMediaItem } from '../plex'
 import { makePlexResourceUrl } from '../plex'
 import { resumeFraction } from '../utils/media'
@@ -38,19 +39,18 @@ function cardSubtitle(item: PlexMediaItem) {
 </script>
 
 <template>
-  <section class="continue-watching grid gap-s min-w-0 w-full" aria-label="Continue watching">
-    <button
-      class="cw-heading hstack items-center gap-2xs"
-      type="button"
-      :aria-expanded="isOpen"
-      aria-controls="cw-track"
-      @click="isOpen = !isOpen"
-    >
+  <CollapsibleRoot
+    v-model:open="isOpen"
+    as="section"
+    class="continue-watching grid gap-s min-w-0 w-full"
+    aria-label="Continue watching"
+  >
+    <CollapsibleTrigger class="cw-heading hstack items-center gap-2xs">
       <Icon name="chevron-right" class="cw-chevron" :class="{ open: isOpen }" />
       Continue Watching
-    </button>
+    </CollapsibleTrigger>
 
-    <div v-show="isOpen" id="cw-track" class="cw-track hstack gap-m overflow-x-auto pb-xs">
+    <CollapsibleContent class="cw-track hstack gap-m overflow-x-auto pb-xs">
       <Button
         v-for="item in items"
         :key="item.ratingKey"
@@ -82,8 +82,8 @@ function cardSubtitle(item: PlexMediaItem) {
           <small v-if="cardSubtitle(item)" class="overflow-hidden whitespace-nowrap">{{ cardSubtitle(item) }}</small>
         </span>
       </Button>
-    </div>
-  </section>
+    </CollapsibleContent>
+  </CollapsibleRoot>
 </template>
 
 <style scoped>

@@ -1,6 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import type { StyleValue } from 'vue'
+import {
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogOverlay,
+  DialogPortal,
+  DialogRoot,
+  DialogTitle,
+  SliderRange,
+  SliderRoot,
+  SliderThumb,
+  SliderTrack,
+  ToggleGroupItem,
+  ToggleGroupRoot,
+  VisuallyHidden,
+} from 'reka-ui'
 import type {
   PlexConnection,
   PlexLibrarySection,
@@ -17,7 +33,6 @@ import MediaDetails from './MediaDetails.vue'
 import NowPlayingPanel from './NowPlayingPanel.vue'
 import TopBar from './TopBar.vue'
 import DiskStatus from './DiskStatus.vue'
-import { useBodyScrollLock } from '../composables/useBodyScrollLock'
 
 type CardRect = {
   left: number
@@ -52,7 +67,6 @@ const props = defineProps<{
   selectedIsPlayable: boolean
   isSelectedNowPlaying: boolean
   isSelectedShuffling: boolean
-  selectedPlaybackMode: 'direct' | 'transcode'
   selectedShowSeasons: SeasonGroup[]
   isLoadingLibrary: boolean
   isLoadingShow: boolean
@@ -106,15 +120,11 @@ const modalPanel = ref<HTMLElement | null>(null)
 const modalSourceRatingKey = ref<string | null>(null)
 const modalReady = ref(false)
 const isClosing = ref(false)
+// The cover art rides a CSS custom property so the backdrop and its pseudo
+// layers (blur, scrim) can all read it without inline background juggling.
 const modalCoverStyle = computed(() => ({
-  backgroundImage: props.selectedThumb
-    ? `url(${props.selectedThumb})`
-    : undefined,
+  '--cover-art': props.selectedThumb ? `url(${props.selectedThumb})` : 'none',
 }))
-
-// The details modal is a full-viewport overlay, so lock the library behind it
-// (every viewport) while it's open.
-useBodyScrollLock(computed(() => Boolean(props.selectedItem)))
 
 watch(
   () => props.selectedItem?.ratingKey,
@@ -152,8 +162,40 @@ function playChild(item: PlexMediaItem, resume?: boolean) {
   emit('playItem', item, resume)
 }
 
-function onGridSize(event: Event) {
-  emit('updateGridSize', Number((event.target as HTMLInputElement).value))
+function onGridSize(value?: number[]) {
+  if (value?.length) {
+    emit('updateGridSize', value[0])
+  }
+}
+
+// A toggle group can emit undefined when the active item is clicked again;
+// a browse mode must always stay selected, so ignore deselections.
+function onBrowseModeChange(mode: unknown) {
+  if (mode === 'all' || mode === 'collections') {
+    emit('updateBrowseMode', mode)
+  }
+}
+
+function onDialogOpenChange(open: boolean) {
+  if (!open) {
+    void closeModal()
+  }
+}
+
+// The dialog would otherwise focus the Close button on open; keep the old
+// behavior of focusing the panel itself (the ratingKey watcher handles it).
+function onOpenAutoFocus(event: Event) {
+  event.preventDefault()
+}
+
+// The floating player intentionally sits above the details modal (z-index 10 vs
+// 9); interacting with it should not dismiss the dialog.
+function onPointerDownOutside(event: CustomEvent<{ originalEvent: PointerEvent }>) {
+  const target = event.detail?.originalEvent?.target ?? event.target
+
+  if (target instanceof Element && target.closest('.now-playing')) {
+    event.preventDefault()
+  }
 }
 
 function openItem(item: PlexMediaItem, rect: CardRect) {
@@ -251,6 +293,9 @@ async function animateModalIn() {
   panel.style.transform = ''
 }
 
+// Closing is a shared-element move: the poster flies back onto its (hidden)
+// grid card while the glass cards and backdrop fade out. When the dialog
+// unmounts, the real card reappears exactly where the poster landed.
 async function animateModalOut() {
   const panel = modalPanel.value
   const origin = modalOrigin.value
@@ -259,30 +304,47 @@ async function animateModalOut() {
     return
   }
 
-  const target = panel.getBoundingClientRect()
-  const endTransform = getOriginTransform(origin, target)
   modalReady.value = false
 
-  await panel
-    .animate(
-      [
-        {
-          borderRadius: '18px',
-          opacity: 1,
-          transform: 'translate(0, 0) scale(1, 1)',
-        },
-        {
-          borderRadius: '0px',
-          opacity: 0,
-          transform: endTransform,
-        },
-      ],
-      {
-        duration: 220,
-        easing: 'cubic-bezier(0.4, 0, 1, 1)',
-      },
+  // If the open animation is still in flight (a fast close), drop it and snap
+  // the panel to resting geometry so the measurements below are in viewport
+  // space rather than inside a scaled panel.
+  panel.getAnimations().forEach((animation) => animation.cancel())
+  panel.style.transform = ''
+  panel.style.opacity = ''
+  panel.style.borderRadius = ''
+
+  const poster = panel.querySelector<HTMLElement>('.details .art img')
+  // Measure the source card's poster frame live — the stored origin rect covers
+  // the whole card (caption included) and can drift if the layout changed.
+  const frame = document.querySelector('.media-card-shell.modal-source .poster-frame')
+  const animations: Animation[] = []
+
+  for (const el of panel.querySelectorAll<HTMLElement>('.details-copy, .episode-browser, .modal-close')) {
+    animations.push(el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, fill: 'forwards' }))
+  }
+
+  if (poster) {
+    const from = poster.getBoundingClientRect()
+    const to = frame?.getBoundingClientRect() ?? origin
+    poster.style.transformOrigin = 'top left'
+
+    animations.push(
+      poster.animate(
+        [
+          { transform: 'translate(0, 0) scale(1, 1)' },
+          {
+            transform: `translate(${to.left - from.left}px, ${to.top - from.top}px) scale(${to.width / from.width}, ${to.height / from.height})`,
+          },
+        ],
+        { duration: 300, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fill: 'forwards' },
+      ),
     )
-    .finished.catch(() => undefined)
+  } else {
+    animations.push(panel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, fill: 'forwards' }))
+  }
+
+  await Promise.all(animations.map((animation) => animation.finished.catch(() => undefined)))
 }
 
 function getOriginTransform(origin: CardRect, target: DOMRect) {
@@ -360,40 +422,38 @@ function shouldReduceMotion() {
             </span>
           </nav>
 
-          <div v-else class="scope-toggle hstack gap-2xs flex-none" role="tablist" aria-label="Browse mode">
-            <Button
-              :class="['scope-option px-s py-xs', { active: browseMode === 'all' }]"
-              :aria-selected="browseMode === 'all'"
-              role="tab"
-              type="button"
-              @click="emit('updateBrowseMode', 'all')"
-            >
-              All
-            </Button>
-            <Button
-              :class="['scope-option px-s py-xs', { active: browseMode === 'collections' }]"
-              :aria-selected="browseMode === 'collections'"
-              role="tab"
-              type="button"
-              @click="emit('updateBrowseMode', 'collections')"
-            >
-              Collections
-            </Button>
-          </div>
+          <ToggleGroupRoot
+            v-else
+            type="single"
+            class="scope-toggle hstack gap-2xs flex-none"
+            aria-label="Browse mode"
+            :model-value="browseMode"
+            @update:model-value="onBrowseModeChange"
+          >
+            <ToggleGroupItem value="all" as-child>
+              <Button class="scope-option px-s py-xs">All</Button>
+            </ToggleGroupItem>
+            <ToggleGroupItem value="collections" as-child>
+              <Button class="scope-option px-s py-xs">Collections</Button>
+            </ToggleGroupItem>
+          </ToggleGroupRoot>
 
           <div class="control-cluster hstack items-center gap-l flex-none">
             <div class="size-control hstack items-center gap-xs flex-none">
               <Icon class="size-icon" name="grid-3x3-gap" />
-              <input
+              <SliderRoot
                 class="size-slider"
-                type="range"
-                min="6"
-                max="14"
-                step="0.5"
-                :value="gridColumnMin"
-                aria-label="Grid item size"
-                @input="onGridSize"
-              />
+                :model-value="[gridColumnMin]"
+                :min="6"
+                :max="14"
+                :step="0.5"
+                @update:model-value="onGridSize"
+              >
+                <SliderTrack class="size-slider-track">
+                  <SliderRange class="size-slider-range" />
+                </SliderTrack>
+                <SliderThumb class="size-slider-thumb" aria-label="Grid item size" />
+              </SliderRoot>
               <Icon class="size-icon size-icon-large" name="grid" />
             </div>
 
@@ -441,57 +501,55 @@ function shouldReduceMotion() {
       />
     </section>
 
-    <Teleport to="body">
-      <div
-        v-if="selectedItem"
-        class="modal-layer grid place-items-center"
-        :class="{ ready: modalReady, closing: isClosing }"
-        @keydown.esc="closeModal"
-      >
-        <button
-          class="modal-backdrop"
-          type="button"
-          aria-label="Close details"
-          @click="closeModal"
-        />
+    <DialogRoot :open="Boolean(selectedItem)" @update:open="onDialogOpenChange">
+      <DialogPortal>
+        <DialogOverlay class="modal-backdrop" :class="{ ready: modalReady }" :style="modalCoverStyle" />
 
-        <section
-          ref="modalPanel"
-          class="details-modal rounded-l"
-          :class="{ closing: isClosing }"
-          :style="modalCoverStyle"
-          aria-modal="true"
-          role="dialog"
-          :aria-label="`${selectedItem.title} details`"
-          tabindex="-1"
+        <DialogContent
+          v-if="selectedItem"
+          as-child
+          @open-auto-focus="onOpenAutoFocus"
+          @pointer-down-outside="onPointerDownOutside"
         >
-          <button class="modal-close px-s py-xs" type="button" aria-label="Close details" @click="closeModal">
-            Close
-          </button>
+          <section
+            ref="modalPanel"
+            class="details-modal rounded-l"
+            :class="{ ready: modalReady, closing: isClosing }"
+            :aria-label="`${selectedItem.title} details`"
+            tabindex="-1"
+          >
+            <VisuallyHidden>
+              <DialogTitle>{{ selectedItem.title }} details</DialogTitle>
+              <DialogDescription>Details and playback controls for {{ selectedItem.title }}</DialogDescription>
+            </VisuallyHidden>
 
-          <MediaDetails
-            :item="selectedItem"
-            :thumb="selectedThumb"
-            :connection="connection"
-            :media="selectedMedia"
-            :part="selectedPart"
-            :is-playable="selectedIsPlayable"
-            :is-now-playing="isSelectedNowPlaying"
-            :is-shuffling="isSelectedShuffling"
-            :playback-mode="selectedPlaybackMode"
-            :seasons="selectedShowSeasons"
-            :is-loading-show="isLoadingShow"
-            @play="playMain"
-            @play-item="playChild"
-            @mark-watched="emit('markWatched', $event)"
-            @mark-unwatched="emit('markUnwatched', $event)"
-            @clear-resume="emit('clearResume', $event)"
-            @delete-item="emit('deleteItem', $event)"
-            @shuffle="emit('shuffle', selectedItem)"
-          />
-        </section>
-      </div>
-    </Teleport>
+            <DialogClose class="modal-close grid place-items-center" aria-label="Close details">
+              <Icon name="x-lg" />
+            </DialogClose>
+
+            <MediaDetails
+              :item="selectedItem"
+              :thumb="selectedThumb"
+              :connection="connection"
+              :media="selectedMedia"
+              :part="selectedPart"
+              :is-playable="selectedIsPlayable"
+              :is-now-playing="isSelectedNowPlaying"
+              :is-shuffling="isSelectedShuffling"
+              :seasons="selectedShowSeasons"
+              :is-loading-show="isLoadingShow"
+              @play="playMain"
+              @play-item="playChild"
+              @mark-watched="emit('markWatched', $event)"
+              @mark-unwatched="emit('markUnwatched', $event)"
+              @clear-resume="emit('clearResume', $event)"
+              @delete-item="emit('deleteItem', $event)"
+              @shuffle="emit('shuffle', selectedItem)"
+            />
+          </section>
+        </DialogContent>
+      </DialogPortal>
+    </DialogRoot>
   </main>
 </template>
 
@@ -500,8 +558,7 @@ function shouldReduceMotion() {
   min-height: 100svh;
 }
 
-/* Keep content clear of the notch/home bar when installed to the home screen,
-   and clear of the floating chat FAB at the bottom. */
+/* Keep content clear of the notch/home bar when installed to the home screen. */
 @media (max-width: 640px) {
   .content {
     padding-top: calc(var(--space-xl) + env(safe-area-inset-top));
@@ -511,31 +568,67 @@ function shouldReduceMotion() {
   }
 }
 
-.modal-layer {
-  position: fixed;
-  z-index: 8;
-  inset: 0;
-}
-
+/* The backdrop carries the ambience: the cover art blown up, blurred, and
+   slowly drifting behind a scrim, so the whole screen glows in the item's
+   palette. It lives on the (non-scrolling) overlay so it holds still while
+   the details panel scrolls. */
 .modal-backdrop {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  border: 0;
-  background: rgb(0 0 0 / 48%);
-  cursor: pointer;
+  z-index: 8;
+  overflow: hidden;
+  background: var(--color-chrome-bg);
   opacity: 0;
   transition: opacity 220ms ease-out;
 }
 
-.modal-layer.ready .modal-backdrop {
+/* Oversized and blurred; the negative inset keeps the blur's soft edges
+   outside the viewport. */
+.modal-backdrop::before {
+  content: '';
+  position: absolute;
+  inset: -8%;
+  background-image: var(--cover-art);
+  background-position: center;
+  background-size: cover;
+  filter: blur(64px) saturate(1.5);
+  animation: backdrop-drift 50s ease-in-out infinite alternate;
+}
+
+/* Scrim: light at the top so the art glows, heavier toward the bottom where
+   the episode browser needs calm behind it. */
+.modal-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--color-chrome-bg) 25%, transparent),
+    color-mix(in srgb, var(--color-chrome-bg) 75%, transparent)
+  );
+}
+
+@keyframes backdrop-drift {
+  from {
+    transform: scale(1) translateY(-1%);
+  }
+
+  to {
+    transform: scale(1.1) translateY(1%);
+  }
+}
+
+.modal-backdrop.ready {
   opacity: 1;
 }
 
 .details-modal {
-  position: relative;
+  position: fixed;
+  inset: 0;
+  /* Above the backdrop (8), below the floating player (10) so playback stays
+     visible and interactive while browsing details. */
+  z-index: 9;
   display: flex;
-  width: 100%;
-  height: 100%;
   /* Vertical scroll only, and don't let over-scroll chain to the library behind. */
   overflow-x: hidden;
   overflow-y: auto;
@@ -547,12 +640,9 @@ function shouldReduceMotion() {
     max(var(--space-xl), env(safe-area-inset-right))
     max(var(--space-xl), env(safe-area-inset-bottom))
     max(var(--space-xl), env(safe-area-inset-left));
-  border: 1px solid var(--color-chrome-border);
-  background: var(--color-chrome-bg);
-  background-position: top center;
-  background-repeat: no-repeat;
-  background-size: cover;
-  box-shadow: 0 1.25rem 4rem rgb(0 0 0 / 24%);
+  /* The panel itself is clear glass over the backdrop art; the content cards
+     inside carry their own frosted surfaces. */
+  background: transparent;
   opacity: 0;
   transform-origin: top left;
   will-change: transform, opacity;
@@ -566,7 +656,7 @@ function shouldReduceMotion() {
   margin: auto;
 }
 
-.modal-layer.ready .details-modal {
+.details-modal.ready {
   opacity: 1;
 }
 
@@ -574,10 +664,17 @@ function shouldReduceMotion() {
   .modal-backdrop {
     transition: none;
   }
+
+  .modal-backdrop::before {
+    animation: none;
+  }
 }
 
+/* While closing, the panel must stay visible (dropping .ready would zero its
+   opacity) so the poster can fly home; its children fade out individually. */
 .details-modal.closing {
   pointer-events: none;
+  opacity: 1;
 }
 
 .modal-close {
@@ -585,8 +682,12 @@ function shouldReduceMotion() {
   top: max(var(--space-m), env(safe-area-inset-top));
   right: max(var(--space-m), env(safe-area-inset-right));
   z-index: 1;
+  width: 2.5rem;
+  height: 2.5rem;
   border: 1px solid var(--color-chrome-border);
-  background: var(--color-chrome-bg);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-chrome-bg) 80%, transparent);
+  backdrop-filter: blur(14px);
   color: var(--color-chrome-fg);
   cursor: pointer;
 }
@@ -622,9 +723,42 @@ function shouldReduceMotion() {
 }
 
 .size-slider {
+  position: relative;
+  display: flex;
+  align-items: center;
   width: 7rem;
-  accent-color: var(--color-chrome-fg);
+  height: 1.25rem;
+  touch-action: none;
+  user-select: none;
   cursor: pointer;
+}
+
+.size-slider-track {
+  position: relative;
+  flex: 1 1 auto;
+  height: 3px;
+  border-radius: var(--radius-full);
+  background: var(--color-chrome-border);
+}
+
+.size-slider-range {
+  position: absolute;
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--color-chrome-fg);
+}
+
+.size-slider-thumb {
+  display: block;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: var(--radius-full);
+  background: var(--color-chrome-fg);
+}
+
+.size-slider-thumb:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-chrome-fg) 40%, transparent);
+  outline-offset: 2px;
 }
 
 /* Segmented All / Collections toggle, mirroring the season-nav pill styling. */
@@ -634,7 +768,7 @@ function shouldReduceMotion() {
   color: var(--color-chrome-fg-muted);
 }
 
-.scope-toggle :deep(.button.active) {
+.scope-toggle :deep(.button[data-state='on']) {
   border-color: var(--color-chrome-fg);
   background: var(--color-chrome-fg);
   color: var(--color-chrome-bg);
